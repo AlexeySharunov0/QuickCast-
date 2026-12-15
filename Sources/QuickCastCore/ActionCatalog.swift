@@ -28,23 +28,12 @@ public struct ActionSpec: Identifiable, Sendable {
 /// configurable-actions settings both read from this single source of truth.
 public enum ActionCatalog {
     public static let all: [ActionSpec] = [
-        // Every file ring
-        ActionSpec(.copyPath, "Copy Path", symbol: "doc.on.clipboard", scope: .everyFile),
-        ActionSpec(.revealInFinder, "Show in Finder", symbol: "folder", scope: .everyFile),
-
-        // Generic file ring
-        ActionSpec(.openFile, "Open", symbol: "arrow.up.forward.app", scope: .genericFile),
-        ActionSpec(.showInfo, "Get Info", symbol: "info.circle", scope: .genericFile),
-        ActionSpec(.fileZip, "Create ZIP", symbol: "archivebox", scope: .genericFile),
-        ActionSpec(.fileUnzip, "Extract Archive", symbol: "archivebox.fill", scope: .file(.archive)),
-        ActionSpec(.fileDuplicate, "Duplicate", symbol: "plus.square.on.square", scope: .genericFile),
-        ActionSpec(.fileRename, "Rename", symbol: "pencil", scope: .genericFile),
-        ActionSpec(.fileMove, "Move…", symbol: "folder.badge.plus", scope: .genericFile),
-        ActionSpec(.fileCopy, "Copy…", symbol: "doc.on.doc", scope: .genericFile),
+        // Custom file utilities (Finder built-ins such as Duplicate, Rename, Move, Copy,
+        // ZIP, AirDrop, Get Info, Open, Copy Path and Show in Finder are intentionally
+        // omitted — macOS already provides them.)
         ActionSpec(.fileOrganize, "Organize by Type", symbol: "folder.badge.gearshape", scope: .genericFile),
         ActionSpec(.fileShelf, "Add to Shelf", symbol: "tray", scope: .genericFile),
-        ActionSpec(.airdrop, "AirDrop", symbol: "airplane.circle", scope: .genericFile),
-        ActionSpec(.undoFile, "Undo Move", symbol: "arrow.uturn.backward", scope: .genericFile),
+        ActionSpec(.undoFile, "Undo Organize", symbol: "arrow.uturn.backward", scope: .genericFile),
 
         // Image ring
         ActionSpec(.compressImage, "Compress", symbol: "arrow.down.right.and.arrow.up.left", scope: .file(.image)),
@@ -89,28 +78,15 @@ public enum ActionCatalog {
         ActionSpec(.audioMerge, "Merge Audio", symbol: "doc.on.doc", scope: .file(.audio)),
         ActionSpec(.audioSpeed, "Speed", symbol: "speedometer", scope: .file(.audio)),
 
-        // Quick Tools
+        // Quick Tools (only features macOS does not provide natively)
         ActionSpec(.keepAwake, "Keep Awake", symbol: "moon.zzz", scope: .quickTools),
-        ActionSpec(.pickColor, "Color Picker", symbol: "eyedropper", scope: .quickTools),
-        ActionSpec(.screenshot, "Screenshot", symbol: "camera.viewfinder", scope: .quickTools),
         ActionSpec(.clipboardHistory, "Clipboard", symbol: "doc.on.clipboard", scope: .quickTools),
-        ActionSpec(.emojiPicker, "Emoji", symbol: "face.smiling", scope: .quickTools),
-        ActionSpec(.mute, "Mute", symbol: "speaker.slash", scope: .quickTools),
-        ActionSpec(.toggleDarkMode, "Dark / Light", symbol: "circle.lefthalf.filled", scope: .quickTools),
-        ActionSpec(.lockScreen, "Lock Screen", symbol: "lock", scope: .quickTools),
-        ActionSpec(.missionControl, "Mission Control", symbol: "rectangle.3.group", scope: .quickTools),
-        ActionSpec(.focusMode, "Focus", symbol: "moon", scope: .quickTools),
         ActionSpec(.cleanKeyboard, "Clean Keyboard", symbol: "keyboard", scope: .quickTools),
     ]
 
     /// The curated default set of enabled actions (raw values).
     public static let defaultEnabled: Set<String> = Set([
-        ActionKind.copyPath.rawValue, ActionKind.revealInFinder.rawValue,
-        ActionKind.openFile.rawValue, ActionKind.showInfo.rawValue,
-        ActionKind.fileZip.rawValue, ActionKind.fileUnzip.rawValue,
-        ActionKind.fileDuplicate.rawValue,
-        ActionKind.fileRename.rawValue, ActionKind.fileMove.rawValue, ActionKind.airdrop.rawValue,
-        ActionKind.undoFile.rawValue,
+        ActionKind.fileOrganize.rawValue, ActionKind.fileShelf.rawValue, ActionKind.undoFile.rawValue,
         ActionKind.compressImage.rawValue, ActionKind.resizeImage.rawValue, ActionKind.cropImage.rawValue,
         ActionKind.removeBackground.rawValue, ActionKind.readQR.rawValue,
         ActionKind.pdfMerge.rawValue, ActionKind.pdfSplit.rawValue, ActionKind.pdfCompress.rawValue,
@@ -119,10 +95,7 @@ public enum ActionCatalog {
         ActionKind.videoCompress.rawValue, ActionKind.videoTrim.rawValue,
         ActionKind.videoSplit.rawValue, ActionKind.videoMerge.rawValue, ActionKind.videoFrames.rawValue,
         ActionKind.audioTrim.rawValue, ActionKind.audioSplit.rawValue, ActionKind.audioMerge.rawValue, ActionKind.audioSpeed.rawValue,
-        ActionKind.keepAwake.rawValue, ActionKind.pickColor.rawValue, ActionKind.screenshot.rawValue,
-        ActionKind.clipboardHistory.rawValue, ActionKind.emojiPicker.rawValue, ActionKind.mute.rawValue,
-        ActionKind.toggleDarkMode.rawValue, ActionKind.lockScreen.rawValue, ActionKind.missionControl.rawValue,
-        ActionKind.focusMode.rawValue, ActionKind.cleanKeyboard.rawValue,
+        ActionKind.keepAwake.rawValue, ActionKind.clipboardHistory.rawValue, ActionKind.cleanKeyboard.rawValue,
     ])
 
     /// Returns the specs that belong in a given file-type ring (or the generic file ring).

@@ -3,7 +3,6 @@ import SwiftUI
 struct WelcomeView: View {
     let onDone: () -> Void
     @State private var trusted = PermissionManager.isTrusted
-    @State private var screenRecording = PermissionManager.screenRecordingGranted
 
     private let timer = Timer.publish(every: 1.5, on: .main, in: .common).autoconnect()
 
@@ -39,17 +38,12 @@ struct WelcomeView: View {
                     detail: trusted ? "Granted" : "Required to detect ⌥ while dragging",
                     granted: trusted
                 )
-                permissionRow(
-                    title: "Screen Recording",
-                    detail: screenRecording ? "Granted" : "Used by the Screenshot tool",
-                    granted: screenRecording
-                )
-                Text("First-run prompts also request Automation (Dark/Light, Lock, Mute, Mission Control) and access to Desktop / Documents / Downloads.")
+                Text("QuickCast also asks for access to Desktop / Documents / Downloads when it processes files there.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack {
-                    Button("Grant All Access") {
+                    Button("Grant Access") {
                         PermissionManager.requestAllNow()
                     }
                     Button("Full Disk Access…") {
@@ -77,7 +71,6 @@ struct WelcomeView: View {
 
     private func refresh() {
         trusted = PermissionManager.isTrusted
-        screenRecording = PermissionManager.screenRecordingGranted
     }
 
     private func permissionRow(title: String, detail: String, granted: Bool) -> some View {

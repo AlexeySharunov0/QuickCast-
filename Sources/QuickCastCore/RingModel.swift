@@ -22,11 +22,8 @@ public enum ActionKind: String, Codable, CaseIterable, Sendable {
     /// ``RingItem/convertTarget``.
     case convert
 
-    // File operations
-    case copyPath, revealInFinder, openFile, showInfo
-    case fileMove, fileCopy, fileRename, fileDuplicate
-    case fileZip, fileUnzip, fileOrganize
-    case fileShelf, airdrop, undoFile
+    // Custom file utilities (Finder built-ins are intentionally omitted)
+    case fileOrganize, fileShelf, undoFile
     case documentToPDF, documentToTXT
 
     // Image
@@ -49,9 +46,8 @@ public enum ActionKind: String, Codable, CaseIterable, Sendable {
     case audioConvertM4A, audioConvertWAV, audioConvertAIFF
     case audioTrim, audioSplit, audioMerge, audioSpeed, audioExtract
 
-    // Quick tools
-    case keepAwake, pickColor, toggleDarkMode, lockScreen, screenshot, mute
-    case emojiPicker, missionControl, focusMode, cleanKeyboard, clipboardHistory
+    // Quick tools (only features macOS does not provide natively)
+    case keepAwake, cleanKeyboard, clipboardHistory
 }
 
 /// A single selectable entry in a ring.

@@ -12,8 +12,9 @@ five visual styles, settings, seed actions, tests, and headless preview renderin
 - **PDF**: merge, split, reorder, delete pages, rotate, compress, page numbers, image
   signature, form-field filling, password encryption, PDF↔image conversion, text
   extraction, and Vision OCR.
-- **Files**: move, copy, rename, duplicate, ZIP create/extract, organize by type with
-  preview, file info, AirDrop, and the File Shelf.
+- **Files**: organize by type with a non-destructive preview (undoable) and the File Shelf.
+  Finder built-ins (move, copy, rename, duplicate, ZIP, AirDrop, file info) are
+  intentionally omitted.
 
 ## Phase 3 — Video & audio tools ✅ (implemented)
 - **Video**: convert MP4/MOV, compress, resolution presets, trim, split, merge, speed,
@@ -24,8 +25,9 @@ five visual styles, settings, seed actions, tests, and headless preview renderin
 ## Phase 4 — Clipboard, floating files, Quick Tools & advanced ✅ (implemented)
 - Searchable clipboard history with favorites.
 - Floating File Shelf.
-- Emoji picker, color picker, screenshot, Keep Awake, dark/light, lock, mute, Mission
-  Control, Focus, Clean Keyboard.
+- Quick Tools: searchable clipboard history with favorites, Keep Awake, Clean Keyboard —
+  only features macOS does not provide natively (built-ins such as Screenshot, Emoji,
+  Color Picker, Dark/Light, Lock, Mute, Mission Control and Focus are omitted).
 - Configurable ring actions (Settings → Ring Actions).
 - Configurable global Quick Tools hotkey (Carbon).
 - Keyboard navigation, accessibility labels, progress HUD, persistent settings,
@@ -71,8 +73,6 @@ and compare rendered pages pixel-for-pixel against a LibreOffice reference rende
 - **Focus mode** opens Focus settings rather than toggling, because macOS exposes no
   public API to toggle a Focus mode directly.
 - **FLAC output** is not supported by AVFoundation; WAV/AIFF/M4A/CAF are offered instead.
-- **Mission Control** is triggered by simulating F3 (requires Accessibility) as there is
-  no public launch API.
 - **PDF compress** re-rasterizes pages (most effective for image-heavy PDFs).
 - Per-action custom shortcuts are not yet implemented; the global Quick Tools shortcut
   is configurable.

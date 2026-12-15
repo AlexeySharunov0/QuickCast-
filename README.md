@@ -26,8 +26,12 @@ no cloud processing, no uploads.
 | **Documents** | Layout-preserving Office conversion via **LibreOffice headless** — DOC/DOCX/RTF/ODT/HTML/XLS/XLSX/ODS/CSV/PPT/PPTX/ODP → PDF and other Office formats · TXT extraction (textutil) · Plain text/Markdown → PDF (built-in) |
 | **Video** | Convert MP4/MOV · Compress · Resolution · Trim · Split · Merge · Speed · Extract/remove audio · Extract frames · Video→GIF |
 | **Audio** | Convert M4A/WAV/AIFF/CAF · Compress · Trim · Split · Merge · Speed · Extract from video |
-| **Files** | Move · Copy · Rename · Duplicate · Create ZIP · Extract archive · Organize by type (with preview) · Copy path · Get info · AirDrop · File Shelf · Undo |
-| **Quick Tools** | Clipboard history (search + favorites) · Emoji picker · Color picker (HEX/RGB) · Screenshot · Keep Awake · Dark/Light · Lock · Mute · Mission Control · Focus · Clean Keyboard |
+| **Files** | Organize by type (with preview) · Undo organize · File Shelf |
+| **Quick Tools** | Clipboard history (search + favorites) · Keep Awake · Clean Keyboard |
+
+QuickCast deliberately omits actions macOS already provides: Duplicate, Rename, Move,
+Copy, Compress/Extract archive, AirDrop, Get Info, Open, Show in Finder, Copy Path,
+Screenshot, Emoji picker, Color picker, Dark/Light, Lock, Mute, Mission Control and Focus.
 
 All actions are configurable from **Settings → Ring Actions**.
 
@@ -73,8 +77,9 @@ raster PDF pages) show an explicit note about what was not preserved.
 - **LibreOffice** (free) — required for layout-preserving Office document conversions
   (`brew install --cask libreoffice`).
 - **Accessibility** — required for Option-drag detection and keyboard navigation.
-- **Screen Recording** — only if you use the Screenshot tool.
-- **Automation (System Events)** — only for Dark/Light, Lock, Mute, and Mission Control.
+- **Desktop / Documents / Downloads** — macOS asks when QuickCast processes files in
+  those folders (requested on first launch). Full Disk Access is optional and can be
+  granted manually.
 
 QuickCast uses no other permissions and never touches the network.
 

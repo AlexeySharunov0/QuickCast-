@@ -58,24 +58,13 @@ final class ActionDispatcher {
     func perform(_ action: ActionKind, files: [URL]) async {
         do {
             switch action {
-            // MARK: File operations
+            // MARK: Custom file utilities (Finder built-ins are intentionally omitted)
             case .convert: break // handled by perform(item:)
-            case .copyPath: copyPaths(files)
-            case .revealInFinder: NSWorkspace.shared.activateFileViewerSelecting(files)
-            case .openFile: for file in files { NSWorkspace.shared.open(file) }
-            case .showInfo: showInfo(files: files)
-            case .fileMove: try await moveFiles(files)
-            case .fileCopy: try await copyFiles(files)
-            case .fileRename: try await renameFile(files)
-            case .fileDuplicate: try await processFiles(files, message: "Duplicated") { try FileOperationsService.duplicate($0) }
-            case .fileZip: try await processFiles(files, message: "Archived") { try [FileOperationsService.zip($0)] }
-            case .fileUnzip: try await processFiles(files, message: "Extracted") { try [FileOperationsService.unzip($0[0])] }
             case .fileOrganize: try await organizeFiles(files)
             case .fileShelf:
                 FileShelf.shared.add(files)
                 FileShelf.shared.toggleWindow()
                 toast.show("Added \(files.count) item\(files.count == 1 ? "" : "s") to Shelf")
-            case .airdrop: airdrop(files)
             case .undoFile: try await undoFileOperation()
             case .documentToPDF: try await processFiles(files, message: "Converted to PDF") { try DocumentConversionService.convertToPDF($0) }
             case .documentToTXT: try await processFiles(files, message: "Converted to text") { try DocumentConversionService.convertToTXT($0) }
@@ -137,18 +126,10 @@ final class ActionDispatcher {
             case .audioSpeed: try await speedAudio(files)
             case .audioExtract: try await processAudio(files, message: "Audio extracted") { try AudioProcessingService.extractFromVideo($0) }
 
-            // MARK: Quick tools
+            // MARK: Quick tools (only features macOS does not provide natively)
             case .keepAwake:
                 keepAwake.toggle()
                 toast.show(keepAwake.isActive ? "Keep Awake: On" : "Keep Awake: Off")
-            case .pickColor: pickColor()
-            case .toggleDarkMode: try SystemActions.toggleDarkMode(); toast.show("Appearance toggled")
-            case .lockScreen: try SystemActions.lockScreen()
-            case .screenshot: try SystemActions.captureScreenshotToClipboard(); toast.show("Screenshot copied to clipboard")
-            case .mute: try SystemActions.toggleMute(); toast.show("Mute toggled")
-            case .emojiPicker: EmojiPickerController.show()
-            case .missionControl: try SystemActions.missionControl()
-            case .focusMode: SystemActions.openFocusSettings(); toast.show("Opened Focus settings")
             case .cleanKeyboard: CleanKeyboardController.shared.toggle()
             case .clipboardHistory: ClipboardController.shared.toggleWindow()
             }
@@ -201,36 +182,6 @@ final class ActionDispatcher {
 
     // MARK: - File actions
 
-    private func copyPaths(_ files: [URL]) {
-        let text = files.map(\.path).joined(separator: "\n")
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        toast.show(files.count == 1 ? "Copied path" : "Copied \(files.count) paths")
-    }
-
-    private func moveFiles(_ files: [URL]) async throws {
-        guard let dir = Prompts.chooseDirectory() else { return }
-        let outputs = try await runOffloaded { try FileOperationsService.move(files, toDirectory: dir) }
-        for (source, destination) in zip(files, outputs) {
-            FileUndoManager.shared.push(source: source, destination: destination)
-        }
-        revealAndToast(outputs, message: "Moved")
-    }
-
-    private func copyFiles(_ files: [URL]) async throws {
-        guard let dir = Prompts.chooseDirectory() else { return }
-        let outputs = try await runOffloaded { try FileOperationsService.copy(files, toDirectory: dir) }
-        revealAndToast(outputs, message: "Copied")
-    }
-
-    private func renameFile(_ files: [URL]) async throws {
-        guard let file = files.first else { return }
-        guard let name = Prompts.askText("Rename", question: "New name:", defaultValue: file.lastPathComponent) else { return }
-        let output = try await runOffloaded { try FileOperationsService.rename(file, to: name) }
-        FileUndoManager.shared.push(source: file, destination: output)
-        revealAndToast([output], message: "Renamed")
-    }
-
     private func organizeFiles(_ files: [URL]) async throws {
         guard let dir = Prompts.chooseDirectory() else { return }
         let plan = FileOperationsService.planOrganize(files, into: dir, by: .type)
@@ -241,14 +192,6 @@ final class ActionDispatcher {
             FileUndoManager.shared.push(source: source, destination: destination)
         }
         revealAndToast(outputs, message: "Organized")
-    }
-
-    private func airdrop(_ files: [URL]) {
-        guard let service = NSSharingService(named: .sendViaAirDrop) else {
-            toast.show("AirDrop is unavailable")
-            return
-        }
-        service.perform(withItems: files.map { $0 as NSURL })
     }
 
     private func undoFileOperation() async throws {
@@ -487,37 +430,5 @@ final class ActionDispatcher {
         guard let speed = Prompts.askNumber("Speed", question: "Speed multiplier:", defaultValue: 2) else { return }
         let outputs = try await runOffloaded { try [AudioProcessingService.changeSpeed(file, multiplier: speed)] }
         revealAndToast(outputs, message: "Speed changed")
-    }
-
-    // MARK: - Info & color
-
-    private func showInfo(files: [URL]) {
-        let summaries = files.map { FileMetadataService.info(for: $0).summary }.joined(separator: "\n\n")
-        let alert = NSAlert()
-        alert.messageText = files.count == 1 ? files[0].lastPathComponent : "\(files.count) files"
-        alert.informativeText = summaries
-        alert.alertStyle = .informational
-        alert.addButton(withTitle: "OK")
-        if files.count == 1 {
-            alert.addButton(withTitle: "Show in Finder")
-        }
-        NSApp.activate(ignoringOtherApps: true)
-        if alert.runModal() == .alertSecondButtonReturn, let file = files.first {
-            NSWorkspace.shared.activateFileViewerSelecting([file])
-        }
-    }
-
-    private func pickColor() {
-        let sampler = NSColorSampler()
-        sampler.show { [weak self] color in
-            MainActor.assumeIsolated {
-                guard let color else { return }
-                let hex = SystemActions.hexString(for: color)
-                let rgb = SystemActions.rgbString(for: color)
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString("\(hex)\nRGB: \(rgb)", forType: .string)
-                self?.toast.show(hex)
-            }
-        }
     }
 }

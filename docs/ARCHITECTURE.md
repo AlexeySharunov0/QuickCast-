@@ -79,10 +79,6 @@ AVFoundation exports run on a background thread.
 | Keyboard navigation | `CGEventTap` keyDown | Accessibility |
 | Global hotkey | Carbon `RegisterEventHotKey` | none |
 | Keep Awake | `IOPMAssertion` | none |
-| Color Picker | `NSColorSampler` | none |
 | Background removal / OCR / face blur | Vision | none |
-| Dark/Light, Lock, Mute, Mission Control | AppleScript | Automation |
-| Screenshot | `/usr/sbin/screencapture` | Screen Recording |
-| AirDrop | `NSSharingService` | none |
 | Launch at login | `SMAppService.mainApp` | signed bundle |
-| ZIP create/extract | `/usr/bin/ditto` | none |
+| Protected folders | macOS Files & Folders prompts | per-folder |
