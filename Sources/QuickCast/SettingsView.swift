@@ -57,6 +57,29 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
 
+                Section("Conversion Engine") {
+                    HStack {
+                        Text("LibreOffice (Office documents)")
+                        Spacer()
+                        Text(libreOfficeInstalled ? "Installed" : "Not installed")
+                            .foregroundStyle(libreOfficeInstalled ? Color.green : Color.orange)
+                    }
+                    if !libreOfficeInstalled {
+                        Text("DOCX/XLSX/PPTX → PDF and other Office conversions need LibreOffice to preserve layout.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Button("Get LibreOffice…") {
+                            if let url = URL(string: "https://www.libreoffice.org/download/") {
+                                NSWorkspace.shared.open(url)
+                            }
+                        }
+                    } else {
+                        Text("Office conversions use LibreOffice headless to preserve tables, images, columns and shapes.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
                 Section("Permissions") {
                     HStack {
                         Text("Accessibility (Option-drag detection)")
@@ -100,6 +123,10 @@ struct SettingsView: View {
     }
 
     // MARK: - Ring action groups
+
+    private var libreOfficeInstalled: Bool {
+        DocumentConversionService.locateLibreOffice() != nil
+    }
 
     private var actionGroups: [(name: String, specs: [ActionSpec])] {
         [

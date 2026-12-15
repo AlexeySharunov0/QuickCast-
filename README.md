@@ -23,7 +23,7 @@ no cloud processing, no uploads.
 | --- | --- |
 | **Image** | Convert HEIC/PNG/JPEG/WebP · Compress (quality) · Resize (aspect) · Crop · Remove/replace background (Vision) · Add shadow · Blur faces · Redact · Annotate · Read QR · Collage · Image info · batch |
 | **PDF** | Merge · Split · Reorder · Delete pages · Rotate · Compress · Page numbers · Sign (image) · Fill forms · Protect with password · PDF↔images · Extract text · OCR (Vision) |
-| **Documents** | Convert to PDF (LibreOffice) · Convert to TXT (textutil) · Open · ZIP · Copy path · Info — for DOC/DOCX/RTF/ODT/TXT/MD/HTML/CSV/XLS/PPT and more |
+| **Documents** | Layout-preserving Office conversion via **LibreOffice headless** — DOC/DOCX/RTF/ODT/HTML/XLS/XLSX/ODS/CSV/PPT/PPTX/ODP → PDF and other Office formats · TXT extraction (textutil) · Plain text/Markdown → PDF (built-in) |
 | **Video** | Convert MP4/MOV · Compress · Resolution · Trim · Split · Merge · Speed · Extract/remove audio · Extract frames · Video→GIF |
 | **Audio** | Convert M4A/WAV/AIFF/CAF · Compress · Trim · Split · Merge · Speed · Extract from video |
 | **Files** | Move · Copy · Rename · Duplicate · Create ZIP · Extract archive · Organize by type (with preview) · Copy path · Get info · AirDrop · File Shelf · Undo |
@@ -35,9 +35,31 @@ File types are detected by **content (magic bytes)** first, then extension, then
 so a PNG renamed to `.jpg` is still treated correctly, and unsupported/corrupted files
 produce a specific, actionable error instead of a generic "could not decode".
 
+## Conversion engines
+
+QuickCast selects the engine that actually understands each format:
+
+| Source → target | Engine |
+| --- | --- |
+| Images → images / PDF | ImageIO, Core Graphics |
+| PDF → images / text | PDFKit |
+| Audio / video | AVFoundation |
+| **Office documents (DOC/DOCX/RTF/ODT/HTML/XLS/XLSX/ODS/CSV/PPT/PPTX/ODP)** | **LibreOffice headless** — preserves columns, tables, shapes, images, headers/footers, fonts and page layout |
+| Plain text / Markdown → PDF | Built-in CoreText renderer |
+| TXT extraction | `textutil` |
+
+Office conversions are hidden from the ring when LibreOffice is not installed, so no
+broken output is advertised. Install it once for free:
+
+```bash
+brew install --cask libreoffice
+```
+
 ## Requirements & permissions
 
 - macOS 14 or later, Apple Silicon.
+- **LibreOffice** (free) — required for layout-preserving Office document conversions
+  (`brew install --cask libreoffice`).
 - **Accessibility** — required for Option-drag detection and keyboard navigation.
 - **Screen Recording** — only if you use the Screenshot tool.
 - **Automation (System Events)** — only for Dark/Light, Lock, Mute, and Mission Control.

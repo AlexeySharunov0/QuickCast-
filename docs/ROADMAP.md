@@ -37,17 +37,31 @@ five visual styles, settings, seed actions, tests, and headless preview renderin
 - **Remaining for a signed release**: a Developer ID identity for notarization (personal
   Apple Developer membership required — out of scope for a free, unsigned build).
 
-## Format detection & decoding
+## Format detection, decoding & conversion architecture
 
 A centralized `FileFormat` registry maps extensions, MIME types, categories, and magic-byte
 signatures. Detection prefers **content** over extension (so wrong extensions are handled),
-then falls back to UTType. The image decoding pipeline now checks the actual source and
-reports a specific reason (SVG, unsupported RAW, corrupted, or mislabeled file) instead of
-a generic "could not decode". Documents convert to PDF via LibreOffice headless and to TXT
-via `textutil`.
+then falls back to UTType. The image decoding pipeline checks the actual source and reports
+a specific reason (SVG, unsupported RAW, corrupted, or mislabeled file).
+
+Conversions are routed to the engine that understands each format:
+- **Office documents** (DOC/DOCX/RTF/ODT/HTML/XLS/XLSX/ODS/CSV/PPT/PPTX/ODP) →
+  **LibreOffice headless**, preserving columns, tables, shapes, images, headers/footers,
+  fonts and page layout. These targets are hidden when LibreOffice is not installed.
+- **Plain text / Markdown** → built-in CoreText renderer (no rich layout to preserve).
+- **TXT extraction** → `textutil`.
+- **Images** → ImageIO/CoreGraphics; **PDF** → PDFKit; **audio/video** → AVFoundation.
+
+Visual regression tests (`Tests/QuickCastTests/VisualRegressionTests.swift`) convert
+realistic fixtures (`Tests/Fixtures/rich_cv.docx`, `rich_sheet.xlsx`, `rich_slides.pptx`)
+and compare rendered pages pixel-for-pixel against a LibreOffice reference render.
 
 ## Known limitations
 
+- **PDF → editable DOCX/ODT** is not available: LibreOffice has no export filter for
+  PDF-imported documents. PDF → TXT/PNG/JPG is supported.
+- Office conversions require LibreOffice (`brew install --cask libreoffice`) for layout
+  preservation; without it those targets are hidden.
 - **PDF password removal** uses the free `qpdf` CLI when installed; PDFKit cannot remove
   passwords. Adding a password works without dependencies.
 - **Focus mode** opens Focus settings rather than toggling, because macOS exposes no

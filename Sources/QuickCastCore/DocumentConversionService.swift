@@ -1,48 +1,58 @@
 import Foundation
 
-/// Converts documents (DOC/DOCX/RTF/ODT/TXT/HTML/PPT/XLS and more) to other document
-/// formats, entirely locally.
+/// Routes document conversions to the engine that preserves the most layout:
 ///
-/// - PDF and Office/OpenDocument targets use LibreOffice headless when installed (free,
-///   preserves formatting).
-/// - TXT/RTF/HTML/DOC/DOCX/ODT use the built-in `textutil`.
+/// - **Rich Office documents** (DOC/DOCX/RTF/ODT/HTML/XLS/XLSX/ODS/CSV/PPT/PPTX/ODP)
+///   → **LibreOffice headless**, which understands tables, shapes, images, columns,
+///   fonts, headers/footers and page layout.
+/// - **Plain text** (TXT/MD) → built-in CoreText renderer (no rich layout to preserve).
+/// - **TXT extraction** → `textutil` (text-only by definition).
+///
+/// Nothing is ever renamed; every conversion produces a real new file and the original
+/// is left untouched.
 public enum DocumentConversionService {
 
-    /// Converts one or more documents to `target` and returns the new files.
+    // MARK: - Public conversion
+
     public static func convert(_ urls: [URL], to target: FileFormat) throws -> [URL] {
         guard !urls.isEmpty else { throw ProcessingError.noInput }
-
-        // PDF: use LibreOffice when installed (best fidelity), otherwise the built-in
-        // NSAttributedString → CoreText renderer, which needs no external tools.
-        if target == .pdf {
-            if locateLibreOffice() != nil {
-                return try convertViaLibreOffice(urls, to: target)
-            }
-            return try urls.map { try BuiltInDocumentPDF.convert($0) }
-        }
-
-        switch target {
-        case .csv, .xls, .xlsx, .ods, .ppt, .pptx, .odp:
-            return try convertViaLibreOffice(urls, to: target)
-        case .txt, .rtf, .html, .doc, .docx, .odt:
-            return try convertViaTextutil(urls, to: target)
-        default:
-            throw ProcessingError.unsupported("Document conversion to \(target.displayName) is not supported.")
-        }
+        return try urls.map { try convert($0, to: target) }
     }
 
-    /// Convenience single-file conversion.
     public static func convert(_ url: URL, to target: FileFormat) throws -> URL {
-        try convert([url], to: target)[0]
+        try convertOne(url, to: target)
     }
 
     /// Backward-compatible entry points used by the older action handlers.
     public static func convertToPDF(_ urls: [URL]) throws -> [URL] { try convert(urls, to: .pdf) }
     public static func convertToTXT(_ urls: [URL]) throws -> [URL] { try convert(urls, to: .txt) }
 
+    // MARK: - Routing
+
+    private static func convertOne(_ url: URL, to target: FileFormat) throws -> URL {
+        // Plain-text sources have no rich layout.
+        if BuiltInTextPDF.isPlainText(url) {
+            if target == .pdf { return try BuiltInTextPDF.convert(url) }
+            if target == .txt {
+                let destination = uniqueOutputURL(for: url, ext: "txt")
+                try BuiltInTextPDF.plainText(url).write(to: destination, atomically: true, encoding: .utf8)
+                return destination
+            }
+            return try convertViaTextutil(url, to: target)
+        }
+
+        // TXT is text-only by definition: textutil can extract it without LibreOffice.
+        if target == .txt {
+            return try convertViaTextutil(url, to: .txt)
+        }
+
+        // Everything else must preserve layout: use LibreOffice.
+        return try convertViaLibreOffice(url, to: target)
+    }
+
     // MARK: - Helpers
 
-    static func locateLibreOffice() -> URL? {
+    public static func locateLibreOffice() -> URL? {
         let candidates = [
             "/Applications/LibreOffice.app/Contents/MacOS/soffice",
             "/opt/homebrew/bin/soffice",
@@ -50,6 +60,12 @@ public enum DocumentConversionService {
         ]
         for path in candidates where FileManager.default.isExecutableFile(atPath: path) {
             return URL(fileURLWithPath: path)
+        }
+        // Fall back to a PATH lookup.
+        let pathDirectories = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":")
+        for directory in pathDirectories {
+            let candidate = URL(fileURLWithPath: String(directory)).appendingPathComponent("soffice")
+            if FileManager.default.isExecutableFile(atPath: candidate.path) { return candidate }
         }
         return nil
     }
@@ -118,65 +134,64 @@ public enum DocumentConversionService {
         }
     }
 
-    private static func convertViaTextutil(_ urls: [URL], to target: FileFormat) throws -> [URL] {
-        var outputs: [URL] = []
-        for url in urls {
-            let destination = uniqueOutputURL(for: url, ext: outputExtension(for: target))
+    private static func convertViaTextutil(_ url: URL, to target: FileFormat) throws -> URL {
+        let destination = uniqueOutputURL(for: url, ext: outputExtension(for: target))
 
-            // Markdown is plain text: textutil cannot read it, so convert md→txt directly.
-            if ["md", "markdown"].contains(url.pathExtension.lowercased()), target == .txt {
-                let text = try String(contentsOf: url, encoding: .utf8)
-                try text.write(to: destination, atomically: true, encoding: .utf8)
-                outputs.append(destination)
-                continue
-            }
-
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/textutil")
-            process.arguments = ["-convert", textutilFilter(for: target), "-output", destination.path, url.path]
-            try process.run()
-            process.waitUntilExit()
-            guard process.terminationStatus == 0 else {
-                throw ProcessingError.failed("Could not convert \(url.lastPathComponent) to \(target.displayName) — the format may be unsupported.")
-            }
-            outputs.append(destination)
+        // Markdown is plain text: textutil cannot read it, so handle md→txt directly.
+        if ["md", "markdown"].contains(url.pathExtension.lowercased()), target == .txt {
+            try BuiltInTextPDF.plainText(url).write(to: destination, atomically: true, encoding: .utf8)
+            return destination
         }
-        return outputs
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/textutil")
+        process.arguments = ["-convert", textutilFilter(for: target), "-output", destination.path, url.path]
+        try process.run()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else {
+            throw ProcessingError.failed("Could not convert \(url.lastPathComponent) to \(target.displayName) — the format may be unsupported.")
+        }
+        return destination
     }
 
-    private static func convertViaLibreOffice(_ urls: [URL], to target: FileFormat) throws -> [URL] {
+    /// Layout-preserving conversion through LibreOffice headless.
+    private static func convertViaLibreOffice(_ url: URL, to target: FileFormat) throws -> URL {
         guard let soffice = locateLibreOffice() else {
             throw ProcessingError.unsupported(
-                "Converting documents to \(target.displayName) requires the free LibreOffice app. Install it with: brew install --cask libreoffice"
+                "Layout-preserving conversion of \(url.lastPathComponent) requires LibreOffice. Install it with: brew install --cask libreoffice"
             )
         }
+
         let extension_ = outputExtension(for: target)
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("QuickCastDoc-\(UUID().uuidString)", isDirectory: true)
+        let profileDir = tempDir.appendingPathComponent("profile", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let process = Process()
         process.executableURL = soffice
-        process.arguments = ["--headless", "--convert-to", libreOfficeFilter(for: target), "--outdir", tempDir.path] + urls.map(\.path)
+        process.arguments = [
+            "-env:UserInstallation=file://\(profileDir.path)",
+            "--headless", "--norestore", "--nolockcheck", "--nologo",
+            "--convert-to", libreOfficeFilter(for: target),
+            "--outdir", tempDir.path,
+            url.path,
+        ]
         try process.run()
         process.waitUntilExit()
         guard process.terminationStatus == 0 else {
-            throw ProcessingError.failed("Document conversion to \(target.displayName) failed for the selected format.")
+            throw ProcessingError.failed("LibreOffice could not convert \(url.lastPathComponent) to \(target.displayName).")
         }
 
-        let produced = (try? FileManager.default.contentsOfDirectory(at: tempDir, includingPropertiesForKeys: nil)) ?? []
-        var outputs: [URL] = []
-        for file in produced where file.pathExtension.lowercased() == extension_ {
-            let base = file.deletingPathExtension().lastPathComponent
-            guard let source = urls.first(where: { $0.deletingPathExtension().lastPathComponent == base }) else { continue }
-            let destination = uniqueOutputURL(for: source, ext: extension_)
-            try FileManager.default.copyItem(at: file, to: destination)
-            outputs.append(destination)
+        let base = url.deletingPathExtension().lastPathComponent
+        let expected = tempDir.appendingPathComponent("\(base).\(extension_)")
+        guard FileManager.default.fileExists(atPath: expected.path) else {
+            throw ProcessingError.failed("LibreOffice produced no \(target.displayName) output for \(url.lastPathComponent).")
         }
-        guard !outputs.isEmpty else {
-            throw ProcessingError.failed("No \(target.displayName) output was produced. The format may be unsupported.")
-        }
-        return outputs
+
+        let destination = uniqueOutputURL(for: url, ext: extension_)
+        try FileManager.default.copyItem(at: expected, to: destination)
+        return destination
     }
 }

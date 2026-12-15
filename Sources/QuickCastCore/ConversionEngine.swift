@@ -1,24 +1,32 @@
 import Foundation
 
-/// The conversion matrix: which target formats each source format can be converted to,
-/// and how to actually perform the conversion with the appropriate local engine.
+/// Which local engine performs a conversion.
+public enum ConversionBackend: String, Sendable {
+    case imageIO
+    case pdfKit
+    case avFoundation
+    case libreOffice
+    case textutil
+    case coreText
+    case none
+}
+
+/// The conversion matrix: for every (source, target) pair it selects the most
+/// appropriate local engine and reports whether that engine is available now.
 ///
-/// Only conversions the installed engines (ImageIO, PDFKit, AVFoundation, textutil,
-/// LibreOffice) can genuinely perform are advertised.
+/// - Images → ImageIO / PDFKit.
+/// - Audio & video → AVFoundation.
+/// - Rich Office documents → LibreOffice (preserves tables, images, columns, shapes).
+/// - Plain text → built-in CoreText renderer.
+/// - TXT extraction → textutil.
 public enum ConversionEngine {
 
-    /// Image formats ImageIO can encode.
     static let imageTargets: [FileFormat] = [.jpeg, .png, .heic, .webp, .gif, .tiff, .bmp, .pdf]
-    /// Audio formats AVFoundation can encode.
     static let audioTargets: [FileFormat] = [.m4a, .wav, .aiff, .caf]
-    /// Video containers/streams AVFoundation can produce (m4a = extract audio).
     static let videoTargets: [FileFormat] = [.mp4, .mov, .gif, .m4a]
-    /// PDF can be rendered to images or have text extracted.
     static let pdfTargets: [FileFormat] = [.txt, .png, .jpeg]
 
-    /// Returns the formats `format` can be converted to, excluding the source and its
-    /// aliases (e.g. HEIC/HEIF) and excluding targets that no installed engine can
-    /// actually produce.
+    /// Returns the formats `format` can be converted to with currently installed engines.
     public static func targets(from format: FileFormat) -> [FileFormat] {
         rawTargets(from: format).filter { isConversionAvailable(from: format, to: $0) }
     }
@@ -55,30 +63,56 @@ public enum ConversionEngine {
         }
     }
 
-    /// Whether a conversion can actually be performed with the engines available now.
-    public static func isConversionAvailable(from source: FileFormat, to target: FileFormat) -> Bool {
-        switch FileFormatRegistry.category(source) {
-        case .image:
-            return FileFormatRegistry.isImageIODecodable(source) && !isSameFormat(source, target)
-        case .document:
-            let wordProcessing: Set<FileFormat> = [.doc, .docx, .rtf, .odt, .txt, .html, .md]
-            if wordProcessing.contains(source) {
-                return target == .pdf || [.txt, .rtf, .html, .doc, .docx, .odt].contains(target)
-            }
-            // Spreadsheets and presentations need LibreOffice.
-            return DocumentConversionService.locateLibreOffice() != nil
-        case .audio, .video, .pdf:
-            return !isSameFormat(source, target)
-        case .archive, .other:
-            return false
-        }
-    }
-
-    /// Treats HEIC/HEIF (and any future aliases) as the same format.
+    /// Forces HEIC/HEIF to be treated as the same format.
     static func isSameFormat(_ a: FileFormat, _ b: FileFormat) -> Bool {
         if a == b { return true }
         let aliases: Set<String> = ["heic", "heif"]
         return aliases.contains(a.rawValue) && aliases.contains(b.rawValue)
+    }
+
+    /// Selects the engine for a source/target pair.
+    public static func backend(from source: FileFormat, to target: FileFormat) -> ConversionBackend {
+        let sourceCategory = FileFormatRegistry.category(source)
+        let targetCategory = FileFormatRegistry.category(target)
+
+        switch sourceCategory {
+        case .image:
+            guard FileFormatRegistry.isImageIODecodable(source) else { return .none }
+            if targetCategory == .image, !isSameFormat(source, target) { return .imageIO }
+            if target == .pdf { return .pdfKit }
+            return .none
+        case .audio:
+            return targetCategory == .audio && !isSameFormat(source, target) ? .avFoundation : .none
+        case .video:
+            if targetCategory == .video && !isSameFormat(source, target) { return .avFoundation }
+            if target == .gif { return .avFoundation }
+            if targetCategory == .audio { return .avFoundation }
+            return .none
+        case .pdf:
+            if targetCategory == .image { return .pdfKit }
+            if target == .txt { return .pdfKit }
+            return .none
+        case .document:
+            // Plain text has no rich layout to preserve.
+            if source == .txt || source == .md {
+                if target == .pdf { return .coreText }
+                if [.txt, .rtf, .html, .doc, .docx, .odt].contains(target) { return .textutil }
+                return .none
+            }
+            // Text extraction is inherently lossy and can use textutil.
+            if target == .txt { return .textutil }
+            // Everything else needs a layout-preserving engine.
+            if [.pdf, .rtf, .html, .doc, .docx, .odt, .csv, .xls, .xlsx, .ods, .ppt, .pptx, .odp].contains(target) {
+                return DocumentConversionService.locateLibreOffice() != nil ? .libreOffice : .none
+            }
+            return .none
+        case .archive, .other:
+            return .none
+        }
+    }
+
+    public static func isConversionAvailable(from source: FileFormat, to target: FileFormat) -> Bool {
+        backend(from: source, to: target) != .none
     }
 
     // MARK: - Conversion
@@ -131,7 +165,7 @@ public enum ConversionEngine {
         if sourceCategory == .video, targetCategory == .audio {
             return try VideoProcessingService.extractAudio(url)
         }
-        // Document → anything
+        // Document → anything (routed to LibreOffice / textutil / CoreText internally)
         if sourceCategory == .document {
             return try DocumentConversionService.convert(url, to: target)
         }

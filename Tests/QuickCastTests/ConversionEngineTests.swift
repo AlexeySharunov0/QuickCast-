@@ -69,12 +69,15 @@ final class ConversionEngineTests: XCTestCase {
         XCTAssertTrue(xlsx.contains(.xls))
     }
 
-    func testWordTargetsAvailableWithoutLibreOffice() {
-        // DOCX → PDF and text formats work with the built-in converter / textutil.
+    func testWordTargetsByAvailability() {
         let docx = ConversionEngine.targets(from: .docx)
-        XCTAssertTrue(docx.contains(.pdf))
-        XCTAssertTrue(docx.contains(.txt))
-        XCTAssertTrue(docx.contains(.rtf))
+        XCTAssertTrue(docx.contains(.txt)) // textutil extracts text always
+        if DocumentConversionService.locateLibreOffice() != nil {
+            XCTAssertTrue(docx.contains(.pdf))
+            XCTAssertTrue(docx.contains(.rtf))
+        } else {
+            XCTAssertFalse(docx.contains(.pdf))
+        }
     }
 
     func testPDFTargets() {
@@ -114,17 +117,18 @@ final class ConversionEngineTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: output.path))
     }
 
-    func testBuiltInPDFRender() throws {
-        let rtf = tempDir.appendingPathComponent("sample.rtf")
-        try Data("{\\rtf1\\ansi\\deff0 {\\fonttbl {\\f0 Helvetica;}}\\f0\\fs24 Hello Built-in PDF}".utf8).write(to: rtf)
-        let pdf = try BuiltInDocumentPDF.convert(rtf)
+    func testBuiltInTextPDFRender() throws {
+        let txt = tempDir.appendingPathComponent("sample.txt")
+        try Data("Hello Built-in PDF".utf8).write(to: txt)
+        let pdf = try BuiltInTextPDF.convert(txt)
         XCTAssertEqual(pdf.pathExtension.lowercased(), "pdf")
         let document = PDFDocument(url: pdf)
         XCTAssertNotNil(document)
         XCTAssertGreaterThanOrEqual(document?.pageCount ?? 0, 1)
     }
 
-    func testDocumentToPDFWithoutLibreOfficeUsesBuiltIn() throws {
+    func testRTFToPDFUsesLibreOffice() throws {
+        try XCTSkipUnless(DocumentConversionService.locateLibreOffice() != nil, "LibreOffice not installed")
         let rtf = tempDir.appendingPathComponent("doc.rtf")
         try Data("{\\rtf1\\ansi\\deff0 {\\fonttbl {\\f0 Helvetica;}}\\f0\\fs24 Hello}".utf8).write(to: rtf)
         let outputs = try DocumentConversionService.convert([rtf], to: .pdf)
@@ -175,9 +179,10 @@ final class ConversionEngineTests: XCTestCase {
         return out
     }
 
-    func testBuiltInDOCXToPDF() throws {
+    func testDOCXToPDFViaLibreOffice() throws {
+        try XCTSkipUnless(DocumentConversionService.locateLibreOffice() != nil, "LibreOffice not installed")
         let docx = try makeDOCX("sample.docx")
-        let pdf = try BuiltInDocumentPDF.convert(docx)
+        let pdf = try ConversionEngine.convert(docx, from: .docx, to: .pdf)
         XCTAssertEqual(pdf.pathExtension.lowercased(), "pdf")
         XCTAssertNotNil(PDFDocument(url: pdf))
         // The text should have been extracted into the PDF.
