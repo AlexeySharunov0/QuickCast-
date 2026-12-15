@@ -14,21 +14,27 @@ public enum ImageProcessingService {
     // MARK: - Low-level codec helpers
 
     fileprivate enum Codec {
-        static func loadImage(from url: URL) throws -> CGImage {
+        static func makeSource(_ url: URL) throws -> CGImageSource {
             guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
-                throw ProcessingError.failed("Could not read image: \(url.lastPathComponent)")
+                throw ProcessingError.failed("Could not read file: \(url.lastPathComponent)")
             }
+            if CGImageSourceGetCount(source) == 0 {
+                throw unsupportedImageError(for: url)
+            }
+            return source
+        }
+
+        static func loadImage(from url: URL) throws -> CGImage {
+            let source = try makeSource(url)
             guard let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
-                throw ProcessingError.failed("Could not decode image: \(url.lastPathComponent)")
+                throw unsupportedImageError(for: url)
             }
             return image
         }
 
         /// Loads an image with its EXIF orientation applied, so downstream geometry is upright.
         static func loadOrientedImage(from url: URL) throws -> CGImage {
-            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
-                throw ProcessingError.failed("Could not read image: \(url.lastPathComponent)")
-            }
+            let source = try makeSource(url)
             let options: CFDictionary = [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
                 kCGImageSourceCreateThumbnailWithTransform: true,
@@ -37,9 +43,38 @@ public enum ImageProcessingService {
                 return oriented
             }
             guard let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
-                throw ProcessingError.failed("Could not decode image: \(url.lastPathComponent)")
+                throw unsupportedImageError(for: url)
             }
             return image
+        }
+
+        /// Builds a specific, actionable error for a file ImageIO cannot decode.
+        private static func unsupportedImageError(for url: URL) -> ProcessingError {
+            let format = FileFormatRegistry.format(forExtension: url.pathExtension)
+            switch format {
+            case .svg:
+                return ProcessingError.failed(
+                    "\(url.lastPathComponent): SVG can't be rasterized by ImageIO. Open it in a browser, or convert it to PNG/JPG first."
+                )
+            case .raw:
+                return ProcessingError.failed(
+                    "\(url.lastPathComponent): this RAW camera format isn't supported by macOS ImageIO."
+                )
+            case .unknown:
+                // The extension didn't match a known image type — try content detection.
+                if let actual = FileFormatRegistry.format(fromContent: url) {
+                    return ProcessingError.failed(
+                        "\(url.lastPathComponent) is actually a \(actual.rawValue) file, not an image. Rename it or convert it with the right tool."
+                    )
+                }
+                return ProcessingError.failed(
+                    "Could not decode \(url.lastPathComponent): not a supported image format, or the file is corrupted."
+                )
+            default:
+                return ProcessingError.failed(
+                    "Could not decode \(url.lastPathComponent): the \(format.rawValue.uppercased()) image is corrupted or uses an unsupported codec."
+                )
+            }
         }
 
         static func save(_ image: CGImage, to url: URL, format: OutputImageFormat, quality: CGFloat? = nil) throws -> URL {

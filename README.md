@@ -23,12 +23,17 @@ no cloud processing, no uploads.
 | --- | --- |
 | **Image** | Convert HEIC/PNG/JPEG/WebP · Compress (quality) · Resize (aspect) · Crop · Remove/replace background (Vision) · Add shadow · Blur faces · Redact · Annotate · Read QR · Collage · Image info · batch |
 | **PDF** | Merge · Split · Reorder · Delete pages · Rotate · Compress · Page numbers · Sign (image) · Fill forms · Protect with password · PDF↔images · Extract text · OCR (Vision) |
+| **Documents** | Convert to PDF (LibreOffice) · Convert to TXT (textutil) · Open · ZIP · Copy path · Info — for DOC/DOCX/RTF/ODT/TXT/MD/HTML/CSV/XLS/PPT and more |
 | **Video** | Convert MP4/MOV · Compress · Resolution · Trim · Split · Merge · Speed · Extract/remove audio · Extract frames · Video→GIF |
 | **Audio** | Convert M4A/WAV/AIFF/CAF · Compress · Trim · Split · Merge · Speed · Extract from video |
-| **Files** | Move · Copy · Rename · Duplicate · ZIP/create · Extract ZIP · Organize by type (with preview) · Copy path · Get info · AirDrop · File Shelf |
+| **Files** | Move · Copy · Rename · Duplicate · Create ZIP · Extract archive · Organize by type (with preview) · Copy path · Get info · AirDrop · File Shelf · Undo |
 | **Quick Tools** | Clipboard history (search + favorites) · Emoji picker · Color picker (HEX/RGB) · Screenshot · Keep Awake · Dark/Light · Lock · Mute · Mission Control · Focus · Clean Keyboard |
 
 All actions are configurable from **Settings → Ring Actions**.
+
+File types are detected by **content (magic bytes)** first, then extension, then UTType —
+so a PNG renamed to `.jpg` is still treated correctly, and unsupported/corrupted files
+produce a specific, actionable error instead of a generic "could not decode".
 
 ## Requirements & permissions
 

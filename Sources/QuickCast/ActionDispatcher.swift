@@ -30,6 +30,8 @@ final class ActionDispatcher {
                 toast.show("Added \(files.count) item\(files.count == 1 ? "" : "s") to Shelf")
             case .airdrop: airdrop(files)
             case .undoFile: try await undoFileOperation()
+            case .documentToPDF: try await processFiles(files, message: "Converted to PDF") { try DocumentConversionService.convertToPDF($0) }
+            case .documentToTXT: try await processFiles(files, message: "Converted to text") { try DocumentConversionService.convertToTXT($0) }
 
             // MARK: Image
             case .convertToJPEG: try await convertImages(files, to: .jpeg)

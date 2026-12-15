@@ -37,6 +37,15 @@ five visual styles, settings, seed actions, tests, and headless preview renderin
 - **Remaining for a signed release**: a Developer ID identity for notarization (personal
   Apple Developer membership required — out of scope for a free, unsigned build).
 
+## Format detection & decoding
+
+A centralized `FileFormat` registry maps extensions, MIME types, categories, and magic-byte
+signatures. Detection prefers **content** over extension (so wrong extensions are handled),
+then falls back to UTType. The image decoding pipeline now checks the actual source and
+reports a specific reason (SVG, unsupported RAW, corrupted, or mislabeled file) instead of
+a generic "could not decode". Documents convert to PDF via LibreOffice headless and to TXT
+via `textutil`.
+
 ## Known limitations
 
 - **PDF password removal** uses the free `qpdf` CLI when installed; PDFKit cannot remove

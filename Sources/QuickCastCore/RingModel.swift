@@ -23,6 +23,7 @@ public enum ActionKind: String, Codable, CaseIterable, Sendable {
     case fileMove, fileCopy, fileRename, fileDuplicate
     case fileZip, fileUnzip, fileOrganize
     case fileShelf, airdrop, undoFile
+    case documentToPDF, documentToTXT
 
     // Image
     case convertToJPEG, convertToPNG, convertToHEIC, convertToWebP

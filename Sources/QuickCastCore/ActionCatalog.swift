@@ -36,7 +36,7 @@ public enum ActionCatalog {
         ActionSpec(.openFile, "Open", symbol: "arrow.up.forward.app", scope: .genericFile),
         ActionSpec(.showInfo, "Get Info", symbol: "info.circle", scope: .genericFile),
         ActionSpec(.fileZip, "Create ZIP", symbol: "archivebox", scope: .genericFile),
-        ActionSpec(.fileUnzip, "Extract ZIP", symbol: "archivebox.fill", scope: .genericFile),
+        ActionSpec(.fileUnzip, "Extract Archive", symbol: "archivebox.fill", scope: .file(.archive)),
         ActionSpec(.fileDuplicate, "Duplicate", symbol: "plus.square.on.square", scope: .genericFile),
         ActionSpec(.fileRename, "Rename", symbol: "pencil", scope: .genericFile),
         ActionSpec(.fileMove, "Move…", symbol: "folder.badge.plus", scope: .genericFile),
@@ -45,6 +45,10 @@ public enum ActionCatalog {
         ActionSpec(.fileShelf, "Add to Shelf", symbol: "tray", scope: .genericFile),
         ActionSpec(.airdrop, "AirDrop", symbol: "airplane.circle", scope: .genericFile),
         ActionSpec(.undoFile, "Undo Move", symbol: "arrow.uturn.backward", scope: .genericFile),
+
+        // Document ring
+        ActionSpec(.documentToPDF, "Convert to PDF", symbol: "doc.richtext", scope: .file(.document)),
+        ActionSpec(.documentToTXT, "Convert to TXT", symbol: "doc.plaintext", scope: .file(.document)),
 
         // Image ring
         ActionSpec(.convertToJPEG, "Convert to JPEG", symbol: "photo", scope: .file(.image)),
@@ -121,9 +125,11 @@ public enum ActionCatalog {
     public static let defaultEnabled: Set<String> = Set([
         ActionKind.copyPath.rawValue, ActionKind.revealInFinder.rawValue,
         ActionKind.openFile.rawValue, ActionKind.showInfo.rawValue,
-        ActionKind.fileZip.rawValue, ActionKind.fileDuplicate.rawValue,
+        ActionKind.fileZip.rawValue, ActionKind.fileUnzip.rawValue,
+        ActionKind.fileDuplicate.rawValue,
         ActionKind.fileRename.rawValue, ActionKind.fileMove.rawValue, ActionKind.airdrop.rawValue,
         ActionKind.undoFile.rawValue,
+        ActionKind.documentToPDF.rawValue, ActionKind.documentToTXT.rawValue,
         ActionKind.convertToJPEG.rawValue, ActionKind.convertToPNG.rawValue, ActionKind.convertToHEIC.rawValue,
         ActionKind.compressImage.rawValue, ActionKind.resizeImage.rawValue, ActionKind.cropImage.rawValue,
         ActionKind.removeBackground.rawValue, ActionKind.readQR.rawValue,
@@ -146,7 +152,11 @@ public enum ActionCatalog {
         switch type {
         case .image, .pdf, .video, .audio:
             return all.filter { $0.scope == .everyFile || $0.scope == .file(type) }
-        default:
+        case .document:
+            return all.filter { $0.scope == .everyFile || $0.scope == .file(.document) || $0.scope == .genericFile }
+        case .archive:
+            return all.filter { $0.scope == .everyFile || $0.scope == .file(.archive) || $0.scope == .genericFile }
+        case .other:
             return all.filter { $0.scope == .everyFile || $0.scope == .genericFile }
         }
     }
