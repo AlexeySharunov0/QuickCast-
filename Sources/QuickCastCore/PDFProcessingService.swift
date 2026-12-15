@@ -88,6 +88,19 @@ public enum PDFProcessingService {
 
     // MARK: - Forms & passwords
 
+    public static func formFieldNames(_ url: URL) -> [String] {
+        guard let document = PDFDocument(url: url) else { return [] }
+        var names: [String] = []
+        var seen = Set<String>()
+        for index in 0..<document.pageCount {
+            for annotation in document.page(at: index)?.annotations ?? [] {
+                guard let name = annotation.fieldName, !name.isEmpty, seen.insert(name).inserted else { continue }
+                names.append(name)
+            }
+        }
+        return names
+    }
+
     public static func fillForm(_ url: URL, values: [String: String]) throws -> URL {
         guard let document = PDFDocument(url: url) else {
             throw ProcessingError.failed("Could not read PDF: \(url.lastPathComponent)")
@@ -121,12 +134,56 @@ public enum PDFProcessingService {
     }
 
     public static func decrypt(_ url: URL, password: String) throws -> URL {
+        let output = unique(url, suffix: "unlocked", ext: "pdf")
+        do {
+            try rewriteUnlockedPDF(url, password: password, to: output)
+            if let check = PDFDocument(url: output), !check.isLocked, (check.pageCount) > 0 {
+                return output
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: output)
+            if case ProcessingError.failed(let message) = error, message.hasPrefix("Wrong password") {
+                throw error
+            }
+        }
+        try? FileManager.default.removeItem(at: output)
+        return try decryptWithQPDF(url, password: password, output: output)
+    }
+
+    /// Copies pages into a new PDF context so the output has no encryption dictionary.
+    /// PDFKit's `write` keeps the original security even after `unlock(withPassword:)`.
+    private static func rewriteUnlockedPDF(_ url: URL, password: String, to output: URL) throws {
+        guard let provider = CGDataProvider(url: url as CFURL), let source = CGPDFDocument(provider) else {
+            throw ProcessingError.failed("Could not read PDF: \(url.lastPathComponent)")
+        }
+        if source.isEncrypted {
+            guard source.unlockWithPassword(password) else {
+                throw ProcessingError.failed("Wrong password for \(url.lastPathComponent).")
+            }
+        }
+        guard source.numberOfPages > 0, let first = source.page(at: 1) else {
+            throw ProcessingError.failed("This PDF has no pages.")
+        }
+        var mediaBox = first.getBoxRect(.mediaBox)
+        guard let context = CGContext(output as CFURL, mediaBox: &mediaBox, nil) else {
+            throw ProcessingError.failed("Could not write unlocked PDF")
+        }
+        for index in 1...source.numberOfPages {
+            guard let page = source.page(at: index) else { continue }
+            let box = page.getBoxRect(.mediaBox)
+            context.beginPDFPage([kCGPDFContextMediaBox: box] as CFDictionary)
+            context.drawPDFPage(page)
+            context.endPDFPage()
+        }
+        context.closePDF()
+    }
+
+    private static func decryptWithQPDF(_ url: URL, password: String, output: URL) throws -> URL {
         let qpdf = ["/opt/homebrew/bin/qpdf", "/usr/local/bin/qpdf", "/usr/bin/qpdf"]
             .first { FileManager.default.isExecutableFile(atPath: $0) }
         guard let qpdf else {
-            throw ProcessingError.unsupported("Removing a PDF password requires the free `qpdf` tool (brew install qpdf). PDFKit cannot remove passwords.")
+            throw ProcessingError.unsupported("This PDF stayed encrypted after unlock. Install qpdf to strip the password: brew install qpdf")
         }
-        let output = unique(url, suffix: "unlocked", ext: "pdf")
         let process = Process()
         process.executableURL = URL(fileURLWithPath: qpdf)
         process.arguments = ["--password=\(password)", "--decrypt", url.path, output.path]
@@ -145,7 +202,7 @@ public enum PDFProcessingService {
             throw ProcessingError.failed("Could not read PDF: \(url.lastPathComponent)")
         }
         var outputs: [URL] = []
-        let directory = url.deletingLastPathComponent()
+        let directory = OutputLocation.directory(for: url)
         let base = url.deletingPathExtension().lastPathComponent
         for index in 0..<document.pageCount {
             guard let page = document.page(at: index) else { continue }
@@ -234,16 +291,10 @@ public enum PDFProcessingService {
     }
 
     private static func unique(_ source: URL, suffix: String, ext: String) -> URL {
-        uniqueIn(source.deletingLastPathComponent(), base: "\(source.deletingPathExtension().lastPathComponent) \(suffix)", ext: ext)
+        OutputLocation.uniqueFile(for: source, ext: ext, suffix: suffix)
     }
 
     private static func uniqueIn(_ directory: URL, base: String, ext: String) -> URL {
-        var url = directory.appendingPathComponent("\(base).\(ext)")
-        var counter = 2
-        while FileManager.default.fileExists(atPath: url.path) {
-            url = directory.appendingPathComponent("\(base) \(counter).\(ext)")
-            counter += 1
-        }
-        return url
+        OutputLocation.uniqueFile(base: base, ext: ext, directory: directory)
     }
 }

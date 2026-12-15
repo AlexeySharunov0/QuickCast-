@@ -129,4 +129,31 @@ final class MediaConversionTests: XCTestCase {
         let m4a = try ConversionEngine.convert(video, from: .mp4, to: .m4a)
         XCTAssertEqual(try FFmpegSupport.probe(m4a).audioCodec, "aac")
     }
+
+    func testFFmpegCompressTrimAndMuteWorkOnContainersAVFoundationRejects() throws {
+        try XCTSkipUnless(FFmpegSupport.isAvailable, "ffmpeg not installed")
+        guard let ffmpeg = FFmpegSupport.ffmpeg() else { throw XCTSkip("ffmpeg not installed") }
+        let mkv = tempDir.appendingPathComponent("clip.mkv")
+        let made = try FFmpegSupport.run(ffmpeg, arguments: [
+            "-nostdin", "-y", "-hide_banner", "-loglevel", "error",
+            "-f", "lavfi", "-i", "testsrc=size=160x120:rate=10:duration=1",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", mkv.path,
+        ])
+        XCTAssertEqual(made.status, 0, made.stderrText)
+
+        let compressed = try VideoProcessingService.compress(mkv)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: compressed.path))
+        XCTAssertGreaterThan((try FFmpegSupport.probe(compressed)).duration, 0.3)
+
+        let trimmed = try VideoProcessingService.trim(mkv, start: 0, end: 0.4)
+        XCTAssertGreaterThan((try FFmpegSupport.probe(trimmed)).duration, 0.2)
+
+        let muted = try VideoProcessingService.removeAudio(mkv)
+        XCTAssertNil((try FFmpegSupport.probe(muted)).audioCodec)
+
+        let wav = try makeWAV()
+        let smaller = try AudioProcessingService.compress(wav)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: smaller.path))
+    }
 }

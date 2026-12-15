@@ -35,6 +35,7 @@ public enum ConversionEngine {
     static func rawTargets(from format: FileFormat) -> [FileFormat] {
         switch FileFormatRegistry.category(format) {
         case .image:
+            guard FileFormatRegistry.canRasterize(format) else { return [] }
             return imageTargets.filter { !isSameFormat($0, format) }
         case .audio:
             return audioTargets.filter { !isSameFormat($0, format) }
@@ -51,14 +52,16 @@ public enum ConversionEngine {
 
     static func documentTargets(from format: FileFormat) -> [FileFormat] {
         switch format {
-        case .doc, .docx, .rtf, .odt, .txt, .html:
+        case .doc, .docx, .docm, .rtf, .odt, .txt, .html:
             return [.pdf, .txt, .rtf, .html, .docx, .doc, .odt].filter { !isSameFormat($0, format) }
         case .md:
             return [.pdf, .txt]
-        case .xls, .xlsx, .ods, .csv:
+        case .xls, .xlsx, .xlsm, .ods, .csv:
             return [.pdf, .csv, .xlsx, .xls, .ods].filter { !isSameFormat($0, format) }
-        case .ppt, .pptx, .odp:
+        case .ppt, .pptx, .pptm, .odp:
             return [.pdf, .pptx, .ppt, .odp].filter { !isSameFormat($0, format) }
+        case .epub, .mobi:
+            return [.pdf, .txt]
         default:
             return []
         }
@@ -67,8 +70,10 @@ public enum ConversionEngine {
     /// Forces HEIC/HEIF to be treated as the same format.
     static func isSameFormat(_ a: FileFormat, _ b: FileFormat) -> Bool {
         if a == b { return true }
-        let aliases: Set<String> = ["heic", "heif"]
-        return aliases.contains(a.rawValue) && aliases.contains(b.rawValue)
+        let heif: Set<String> = ["heic", "heif"]
+        if heif.contains(a.rawValue) && heif.contains(b.rawValue) { return true }
+        let mpeg: Set<String> = ["mpeg", "mpg"]
+        return mpeg.contains(a.rawValue) && mpeg.contains(b.rawValue)
     }
 
     /// Selects the engine for a source/target pair.
@@ -78,7 +83,7 @@ public enum ConversionEngine {
 
         switch sourceCategory {
         case .image:
-            guard FileFormatRegistry.isImageIODecodable(source) else { return .none }
+            guard FileFormatRegistry.canRasterize(source) else { return .none }
             if targetCategory == .image, !isSameFormat(source, target) {
                 guard let outputFormat = OutputImageFormat(fileFormat: target) else { return .none }
                 if ImageProcessingService.canEncode(outputFormat) { return .imageIO }
@@ -121,6 +126,10 @@ public enum ConversionEngine {
             // Text extraction is inherently lossy and can use textutil.
             if target == .txt { return .textutil }
             // Everything else needs a layout-preserving engine.
+            if source == .epub || source == .mobi {
+                if target == .pdf { return .coreText }
+                return .none
+            }
             if [.pdf, .rtf, .html, .doc, .docx, .odt, .csv, .xls, .xlsx, .ods, .ppt, .pptx, .odp].contains(target) {
                 return DocumentConversionService.locateLibreOffice() != nil ? .libreOffice : .none
             }
@@ -250,6 +259,10 @@ public enum ConversionEngine {
             let output = DocumentConversionService.uniqueOutputURL(for: url, ext: "txt")
             try text.write(to: output, atomically: true, encoding: .utf8)
             return output
+        }
+        if (source == .epub || source == .mobi), target == .pdf {
+            let text = try TextExtractionService.extract(from: url, format: source).text
+            return try BuiltInTextPDF.convert(text: text, nextTo: url, title: url.deletingPathExtension().lastPathComponent)
         }
         // Document → anything (routed to LibreOffice / textutil / CoreText internally)
         if sourceCategory == .document {

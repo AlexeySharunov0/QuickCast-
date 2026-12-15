@@ -36,7 +36,7 @@ public enum ActionKind: String, Codable, CaseIterable, Sendable {
 
     // PDF
     case pdfReorder, pdfDeletePages
-    case pdfCompress, pdfPageNumbers, pdfSign, pdfFillForm, pdfEncrypt
+    case pdfCompress, pdfPageNumbers, pdfSign, pdfFillForm, pdfEncrypt, pdfDecrypt
     case pdfToImages, pdfFromImages, pdfExtractText, pdfOCR
 
     // Video
@@ -46,7 +46,7 @@ public enum ActionKind: String, Codable, CaseIterable, Sendable {
 
     // Audio
     case audioConvertM4A, audioConvertWAV, audioConvertAIFF
-    case audioTrim, audioSpeed, audioExtract
+    case audioCompress, audioTrim, audioSpeed, audioExtract
 
     // Quick tools (only features macOS does not provide natively)
     case keepAwake, cleanKeyboard, clipboardHistory

@@ -34,8 +34,26 @@ struct SettingsView: View {
                 }
 
                 Section("Behavior") {
+                    Picker("Language", selection: $settings.uiLanguage) {
+                        ForEach(UILanguage.allCases, id: \.rawValue) { language in
+                            Text(language.displayName).tag(language.rawValue)
+                        }
+                    }
                     Toggle("Reveal converted files in Finder", isOn: $settings.revealOnConvert)
                     Toggle("Launch at login", isOn: launchAtLoginBinding)
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Save converted files to")
+                            Text(settings.outputFolderPath.isEmpty ? "Same folder as the original" : settings.outputFolderPath)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Choose…") { chooseOutputFolder() }
+                        if !settings.outputFolderPath.isEmpty {
+                            Button("Reset") { settings.outputFolderPath = "" }
+                        }
+                    }
                     Picker("Global Quick Tools shortcut", selection: $settings.hotKey) {
                         ForEach(HotKeyPreset.allCases, id: \.self) { preset in
                             Text(preset.displayName).tag(preset)
@@ -56,7 +74,12 @@ struct SettingsView: View {
                             }
                         }
                     }
-                    Text("Disabled actions are hidden from their ring.")
+                    HStack {
+                        Button("Enable all advertised actions") {
+                            settings.enableAllAdvertisedActions()
+                        }
+                    }
+                    Text("Disabled actions are hidden from their ring. Unavailable engines (FFmpeg, LibreOffice, Whisper) also hide the matching items.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -73,6 +96,17 @@ struct SettingsView: View {
                         Spacer()
                         Text(ffmpegInstalled ? "Installed" : "Not installed")
                             .foregroundStyle(ffmpegInstalled ? Color.green : Color.orange)
+                    }
+                    HStack {
+                        Text("qpdf (optional PDF unlock)")
+                        Spacer()
+                        Text(qpdfInstalled ? "Installed" : "Not installed")
+                            .foregroundStyle(qpdfInstalled ? Color.green : Color.orange)
+                    }
+                    if !qpdfInstalled {
+                        Text("PDFKit unlocks most passwords. qpdf is only needed when a file stays encrypted after unlock: brew install qpdf")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                     if !libreOfficeInstalled {
                         Text("DOCX/XLSX/PPTX → PDF and other Office conversions need LibreOffice to preserve layout.")
@@ -264,7 +298,7 @@ struct SettingsView: View {
                 }
 
                 Section("About") {
-                    LabeledContent("Version", value: "0.2.0")
+                    LabeledContent("Version", value: "0.3.0")
                     Text("All processing happens locally on your Mac. Nothing is ever uploaded.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -343,6 +377,22 @@ struct SettingsView: View {
 
     private var ffmpegInstalled: Bool {
         FFmpegSupport.isAvailable
+    }
+
+    private var qpdfInstalled: Bool {
+        ["/opt/homebrew/bin/qpdf", "/usr/local/bin/qpdf", "/usr/bin/qpdf"]
+            .contains { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    private func chooseOutputFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Choose"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        settings.outputFolderPath = url.path
     }
 
     private var whisperInstalled: Bool {

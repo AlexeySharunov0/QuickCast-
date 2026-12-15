@@ -38,13 +38,25 @@ public enum VideoProcessingService {
 
     public static func convert(_ url: URL, to format: VideoOutputFormat, quality: VideoQuality = .passthrough) throws -> URL {
         let asset = AVURLAsset(url: url)
-        let output = AVSupport.unique(url, ext: format.fileExtension, suffix: "")
+        if MediaConversionService.isAvailable {
+            return try MediaConversionService.convertVideo(url, to: format == .mov ? .mov : .mp4, settings: SettingsStore.shared.mediaSettings)
+        }
+        let output = OutputLocation.uniqueFile(for: url, ext: format.fileExtension)
         return try AVSupport.export(asset, outputURL: output, preset: quality.presetName, fileType: format.avFileType)
     }
 
     public static func compress(_ url: URL, quality: VideoQuality = .medium) throws -> URL {
+        if MediaConversionService.isAvailable {
+            let slider: Double
+            switch quality {
+            case .low, .sd480: slider = 0.35
+            case .medium, .hd720: slider = 0.55
+            case .highest, .hd1080, .passthrough: slider = 0.75
+            }
+            return try MediaConversionService.compressVideo(url, settings: SettingsStore.shared.mediaSettings, quality: slider)
+        }
         let asset = AVURLAsset(url: url)
-        let output = AVSupport.unique(url, ext: "mp4", suffix: "compressed")
+        let output = OutputLocation.uniqueFile(for: url, ext: "mp4", suffix: "compressed")
         return try AVSupport.export(asset, outputURL: output, preset: quality.presetName, fileType: .mp4)
     }
 
@@ -55,6 +67,9 @@ public enum VideoProcessingService {
     }
 
     public static func trim(_ url: URL, start: Double, end: Double) throws -> URL {
+        if MediaConversionService.isAvailable {
+            return try MediaConversionService.trimVideo(url, start: start, end: end)
+        }
         let asset = AVURLAsset(url: url)
         let duration = CMTimeGetSeconds(asset.duration)
         let startSeconds = max(0, min(start, duration))
@@ -64,12 +79,15 @@ public enum VideoProcessingService {
             start: CMTime(seconds: startSeconds, preferredTimescale: 600),
             end: CMTime(seconds: endSeconds, preferredTimescale: 600)
         )
-        let output = AVSupport.unique(url, ext: "mp4", suffix: "trimmed")
+        let output = OutputLocation.uniqueFile(for: url, ext: "mp4", suffix: "trimmed")
         return try AVSupport.export(asset, outputURL: output, preset: AVAssetExportPresetPassthrough, fileType: .mp4, timeRange: range)
     }
 
     public static func changeSpeed(_ url: URL, multiplier: Double) throws -> URL {
         guard multiplier > 0 else { throw ProcessingError.failed("Invalid speed") }
+        if MediaConversionService.isAvailable {
+            return try MediaConversionService.changeVideoSpeed(url, multiplier: multiplier)
+        }
         let asset = AVURLAsset(url: url)
         let composition = AVMutableComposition()
         guard let videoTrack = asset.tracks(withMediaType: .video).first else {
@@ -85,17 +103,23 @@ public enum VideoProcessingService {
             try compAudio.insertTimeRange(range, of: audioTrack, at: .zero)
             compAudio.scaleTimeRange(range, toDuration: scaledDuration)
         }
-        let output = AVSupport.unique(url, ext: "mp4", suffix: "\(multiplier)x")
+        let output = OutputLocation.uniqueFile(for: url, ext: "mp4", suffix: "\(multiplier)x")
         return try AVSupport.export(composition, outputURL: output, preset: AVAssetExportPresetPassthrough, fileType: .mp4)
     }
 
     public static func extractAudio(_ url: URL) throws -> URL {
         let asset = AVURLAsset(url: url)
-        let output = AVSupport.unique(url, ext: "m4a", suffix: "audio")
+        if MediaConversionService.isAvailable {
+            return try MediaConversionService.convertAudio(url, to: .m4a, settings: SettingsStore.shared.mediaSettings)
+        }
+        let output = OutputLocation.uniqueFile(for: url, ext: "m4a", suffix: "audio")
         return try AVSupport.export(asset, outputURL: output, preset: AVAssetExportPresetAppleM4A, fileType: .m4a)
     }
 
     public static func removeAudio(_ url: URL) throws -> URL {
+        if MediaConversionService.isAvailable {
+            return try MediaConversionService.removeAudio(url)
+        }
         let asset = AVURLAsset(url: url)
         guard let videoTrack = asset.tracks(withMediaType: .video).first else {
             throw ProcessingError.failed("No video track")
@@ -103,11 +127,14 @@ public enum VideoProcessingService {
         let composition = AVMutableComposition()
         let compVideo = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)!
         try compVideo.insertTimeRange(CMTimeRange(start: .zero, duration: asset.duration), of: videoTrack, at: .zero)
-        let output = AVSupport.unique(url, ext: "mp4", suffix: "muted")
+        let output = OutputLocation.uniqueFile(for: url, ext: "mp4", suffix: "muted")
         return try AVSupport.export(composition, outputURL: output, preset: AVAssetExportPresetPassthrough, fileType: .mp4)
     }
 
     public static func extractFrames(_ url: URL, count: Int = 1) throws -> [URL] {
+        if MediaConversionService.isAvailable {
+            return try MediaConversionService.extractFrames(url, count: count)
+        }
         let asset = AVURLAsset(url: url)
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
@@ -126,7 +153,7 @@ public enum VideoProcessingService {
         var outputs: [URL] = []
         for (index, time) in times.enumerated() {
             let cgImage = try generator.copyCGImage(at: time, actualTime: nil)
-            let output = AVSupport.unique(url, ext: "png", suffix: "frame\(index + 1)")
+            let output = OutputLocation.uniqueFile(for: url, ext: "png", suffix: "frame\(index + 1)")
             guard let destination = CGImageDestinationCreateWithURL(output as CFURL, UTType.png.identifier as CFString, 1, nil) else {
                 throw ProcessingError.failed("Could not create frame output")
             }
@@ -140,13 +167,16 @@ public enum VideoProcessingService {
     }
 
     public static func toGIF(_ url: URL, frameCount: Int = 12, width: Int = 480) throws -> URL {
+        if MediaConversionService.isAvailable {
+            return try MediaConversionService.videoToGIF(url, settings: SettingsStore.shared.mediaSettings)
+        }
         let asset = AVURLAsset(url: url)
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
         let duration = CMTimeGetSeconds(asset.duration)
         guard duration > 0 else { throw ProcessingError.failed("Empty video") }
 
-        let output = AVSupport.unique(url, ext: "gif", suffix: "")
+        let output = OutputLocation.uniqueFile(for: url, ext: "gif")
         guard let destination = CGImageDestinationCreateWithURL(output as CFURL, UTType.gif.identifier as CFString, frameCount, nil) else {
             throw ProcessingError.failed("Could not create GIF output")
         }

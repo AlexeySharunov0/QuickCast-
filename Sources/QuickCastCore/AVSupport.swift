@@ -38,16 +38,7 @@ enum AVSupport {
     }
 
     static func unique(_ source: URL, ext: String, suffix: String = "") -> URL {
-        let directory = source.deletingLastPathComponent()
-        let base = source.deletingPathExtension().lastPathComponent
-        let stem = suffix.isEmpty ? base : "\(base) \(suffix)"
-        var url = directory.appendingPathComponent("\(stem).\(ext)")
-        var counter = 2
-        while FileManager.default.fileExists(atPath: url.path) {
-            url = directory.appendingPathComponent("\(stem) \(counter).\(ext)")
-            counter += 1
-        }
-        return url
+        OutputLocation.uniqueFile(for: source, ext: ext, suffix: suffix)
     }
 
     static func resize(_ image: CGImage, width: Int) -> CGImage {

@@ -812,15 +812,24 @@ public enum TextExtractionService {
     // MARK: - Archives
 
     private static func archiveToolfor(_ format: FileFormat) -> URL? {
+        archiveTools(for: format).first
+    }
+
+    private static func archiveTools(for format: FileFormat) -> [URL] {
         switch format {
         case .rar:
-            return FFmpegSupport.locate("unrar", extra: ["/opt/homebrew/bin/unrar", "/usr/local/bin/unrar"])
-                ?? FFmpegSupport.locate("7zz", extra: ["/opt/homebrew/bin/7zz", "/opt/homebrew/bin/7z"])
-                ?? FFmpegSupport.locate("unar", extra: ["/opt/homebrew/bin/unar", "/usr/local/bin/unar"])
+            return [
+                FFmpegSupport.locate("unrar", extra: ["/opt/homebrew/bin/unrar", "/usr/local/bin/unrar"]),
+                FFmpegSupport.locate("unar", extra: ["/opt/homebrew/bin/unar", "/usr/local/bin/unar"]),
+                FFmpegSupport.locate("7zz", extra: ["/opt/homebrew/bin/7zz", "/opt/homebrew/bin/7z", "/usr/local/bin/7zz"]),
+            ].compactMap { $0 }
         case .sevenZip:
-            return FFmpegSupport.locate("7zz", extra: ["/opt/homebrew/bin/7zz", "/opt/homebrew/bin/7z", "/usr/local/bin/7zz"])
+            return [
+                FFmpegSupport.locate("7zz", extra: ["/opt/homebrew/bin/7zz", "/opt/homebrew/bin/7z", "/usr/local/bin/7zz"]),
+                FFmpegSupport.locate("unar", extra: ["/opt/homebrew/bin/unar", "/usr/local/bin/unar"]),
+            ].compactMap { $0 }
         default:
-            return nil
+            return []
         }
     }
 
@@ -858,10 +867,14 @@ public enum TextExtractionService {
             let status = run("/usr/bin/tar", ["-xf", url.path, "-C", destination.path])
             if status != 0, format == .gz || format == .bz2 {
                 let tool = format == .gz ? "/usr/bin/gzip" : "/usr/bin/bzip2"
-                let name = url.deletingPathExtension().lastPathComponent
-                let output = destination.appendingPathComponent(name)
+                var name = url.deletingPathExtension().lastPathComponent
                 let result = try? FFmpegSupport.run(URL(fileURLWithPath: tool), arguments: ["-dc", url.path])
                 if let result, result.status == 0 {
+                    if (name as NSString).pathExtension.isEmpty,
+                       FileFormatRegistry.looksLikeText([UInt8](result.stdout.prefix(256))) {
+                        name += ".txt"
+                    }
+                    let output = destination.appendingPathComponent(name)
                     try result.stdout.write(to: output)
                 } else {
                     throw ProcessingError.failed("Could not extract \(url.lastPathComponent).")
@@ -871,25 +884,41 @@ public enum TextExtractionService {
             }
             try fm.createDirectory(at: destination, withIntermediateDirectories: true)
         case .rar:
-            guard let tool = archiveToolfor(.rar) else {
-                throw ProcessingError.failed("Extracting RAR requires unrar, 7-Zip or unar. Install it with: brew install sevenzip")
+            let tools = archiveTools(for: .rar)
+            guard !tools.isEmpty else {
+                throw ProcessingError.failed("Extracting RAR requires unrar, 7-Zip or unar. Install it with: brew install sevenzip unar")
             }
-            let name = tool.lastPathComponent
-            let status: Int32
-            if name.contains("unar") {
-                status = run(tool.path, ["-q", "-f", "-o", destination.path, url.path])
-            } else if name.contains("7") {
-                status = run(tool.path, ["x", "-y", "-o\(destination.path)", url.path])
-            } else {
-                status = run(tool.path, ["x", "-o+", url.path, destination.path + "/"])
+            var extracted = false
+            for tool in tools {
+                let name = tool.lastPathComponent
+                let status: Int32
+                if name.contains("unar") {
+                    status = run(tool.path, ["-q", "-f", "-o", destination.path, url.path])
+                } else if name.contains("7") {
+                    status = run(tool.path, ["x", "-y", "-o\(destination.path)", url.path])
+                } else {
+                    status = run(tool.path, ["x", "-o+", url.path, destination.path + "/"])
+                }
+                if status == 0 { extracted = true; break }
             }
-            guard status == 0 else { throw ProcessingError.failed("Could not extract RAR \(url.lastPathComponent).") }
+            guard extracted else { throw ProcessingError.failed("Could not extract RAR \(url.lastPathComponent).") }
         case .sevenZip:
-            guard let tool = archiveToolfor(.sevenZip) else {
-                throw ProcessingError.failed("Extracting 7Z requires 7-Zip. Install it with: brew install sevenzip")
+            let tools = archiveTools(for: .sevenZip)
+            guard !tools.isEmpty else {
+                throw ProcessingError.failed("Extracting 7Z requires 7-Zip or unar. Install it with: brew install sevenzip unar")
             }
-            let status = run(tool.path, ["x", "-y", "-o\(destination.path)", url.path])
-            guard status == 0 else { throw ProcessingError.failed("Could not extract 7Z \(url.lastPathComponent).") }
+            var extracted = false
+            for tool in tools {
+                let name = tool.lastPathComponent
+                let status: Int32
+                if name.contains("unar") {
+                    status = run(tool.path, ["-q", "-f", "-o", destination.path, url.path])
+                } else {
+                    status = run(tool.path, ["x", "-y", "-o\(destination.path)", url.path])
+                }
+                if status == 0 { extracted = true; break }
+            }
+            guard extracted else { throw ProcessingError.failed("Could not extract 7Z \(url.lastPathComponent).") }
         default:
             throw ProcessingError.unsupported("Extraction is not supported for \(format.displayName).")
         }

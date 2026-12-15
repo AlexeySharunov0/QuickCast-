@@ -22,7 +22,7 @@ public enum RingBuilder {
         // Dynamic conversion targets.
         for target in conversionTargets(for: formats) {
             items.append(RingItem(
-                title: "Convert to \(target.displayName)",
+                title: L10n.convertTitle(to: target),
                 symbol: "arrow.triangle.2.circlepath",
                 action: .convert,
                 convertTarget: target
@@ -32,7 +32,7 @@ public enum RingBuilder {
         // Static, non-conversion actions for the category.
         for spec in ActionCatalog.specs(for: category) where !dynamicConversionKinds.contains(spec.kind) {
             if SettingsStore.shared.isEnabled(spec.kind), isAvailable(spec.kind, for: formats) {
-                items.append(RingItem(title: spec.title, symbol: spec.symbol, action: spec.kind))
+                items.append(RingItem(title: L10n.actionTitle(spec.kind, fallback: spec.title), symbol: spec.symbol, action: spec.kind))
             }
         }
 
@@ -45,6 +45,19 @@ public enum RingBuilder {
         switch kind {
         case .extractText:
             return formats.allSatisfy { TextExtractionService.isAvailable(for: $0) }
+        case .compressImage, .resizeImage, .cropImage, .removeBackground, .replaceBackground,
+             .addShadow, .blurFaces, .readQR, .makeCollage, .imageMetadata, .redactImage, .annotateImage:
+            return formats.allSatisfy { FileFormatRegistry.canRasterize($0) }
+        case .videoCompress, .videoTrim, .videoSpeed, .videoRemoveAudio, .videoFrames:
+            if MediaConversionService.isAvailable { return true }
+            let avFoundation: Set<FileFormat> = [.mp4, .mov, .m4v, .mpeg, .mpg, .threegp, .ts]
+            return formats.allSatisfy { avFoundation.contains($0) }
+        case .audioCompress, .audioTrim, .audioSpeed:
+            return MediaConversionService.isAvailable || formats.allSatisfy {
+                [.m4a, .wav, .aiff, .caf, .mp3, .aac].contains($0)
+            }
+        case .pdfDecrypt:
+            return true
         default:
             return true
         }
@@ -62,7 +75,7 @@ public enum RingBuilder {
 
         switch category {
         case .image:
-            guard formats.allSatisfy({ FileFormatRegistry.isImageIODecodable($0) }) else { return [] }
+            guard formats.allSatisfy({ FileFormatRegistry.canRasterize($0) }) else { return [] }
             if formats.count == 1 { return ConversionEngine.targets(from: formats[0]) }
             return ConversionEngine.imageTargets
         case .audio:

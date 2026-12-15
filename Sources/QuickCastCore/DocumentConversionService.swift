@@ -80,15 +80,7 @@ public enum DocumentConversionService {
     }
 
     public static func uniqueOutputURL(for source: URL, ext: String) -> URL {
-        let directory = source.deletingLastPathComponent()
-        let base = source.deletingPathExtension().lastPathComponent
-        var url = directory.appendingPathComponent("\(base).\(ext)")
-        var counter = 2
-        while FileManager.default.fileExists(atPath: url.path) {
-            url = directory.appendingPathComponent("\(base) \(counter).\(ext)")
-            counter += 1
-        }
-        return url
+        OutputLocation.uniqueFile(for: source, ext: ext)
     }
 
     static func outputExtension(for target: FileFormat) -> String {

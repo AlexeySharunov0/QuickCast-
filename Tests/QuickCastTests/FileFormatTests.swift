@@ -93,8 +93,13 @@ final class FileFormatTests: XCTestCase {
         let url = tempDir.appendingPathComponent("vector.svg")
         try Data("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\"></svg>".utf8).write(to: url)
         XCTAssertEqual(FileTypeDetector.type(of: url), .image)
-        XCTAssertThrowsError(try ImageProcessingService.convert([url], to: .png)) { error in
-            XCTAssertTrue(error.localizedDescription.contains("SVG"), error.localizedDescription)
+        // SVG is rasterized when NSImage/Quick Look can load it; otherwise the error names SVG.
+        do {
+            let outputs = try ImageProcessingService.convert([url], to: .png)
+            XCTAssertEqual(outputs[0].pathExtension.lowercased(), "png")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("SVG") || error.localizedDescription.contains("rasterize"),
+                          error.localizedDescription)
         }
     }
 

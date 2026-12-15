@@ -20,6 +20,14 @@ public final class SettingsStore: ObservableObject {
     @Published public var revealOnConvert: Bool {
         didSet { defaults.set(revealOnConvert, forKey: Keys.revealOnConvert) }
     }
+    /// Empty means “write next to the source file”.
+    @Published public var outputFolderPath: String {
+        didSet { defaults.set(outputFolderPath, forKey: Keys.outputFolderPath) }
+    }
+    /// "en" or "ru".
+    @Published public var uiLanguage: String {
+        didSet { defaults.set(uiLanguage, forKey: Keys.uiLanguage) }
+    }
     /// Raw `ActionKind` values the user has enabled for the rings.
     @Published public var enabledActions: Set<String> {
         didSet { defaults.set(Array(enabledActions).sorted(), forKey: Keys.enabledActions) }
@@ -78,7 +86,10 @@ public final class SettingsStore: ObservableObject {
         static let accentColorHex = "quickcast.accentColorHex"
         static let launchAtLogin = "quickcast.launchAtLogin"
         static let revealOnConvert = "quickcast.revealOnConvert"
+        static let outputFolderPath = "quickcast.outputFolderPath"
+        static let uiLanguage = "quickcast.uiLanguage"
         static let enabledActions = "quickcast.enabledActions"
+        static let advertisedActionsMigrated = "quickcast.advertisedActionsV3Migrated"
         static let hotKey = "quickcast.hotKey"
         static let transcriptionLanguage = "quickcast.transcriptionLanguage"
         static let videoCodec = "quickcast.videoCodec"
@@ -97,7 +108,9 @@ public final class SettingsStore: ObservableObject {
             Keys.ringStyle: RingVisualStyle.glass.rawValue,
             Keys.accentColorHex: "#0A84FF",
             Keys.launchAtLogin: false,
-            Keys.revealOnConvert: true,
+            Keys.revealOnConvert: false,
+            Keys.outputFolderPath: "",
+            Keys.uiLanguage: "en",
             Keys.transcriptionLanguage: "auto",
             Keys.videoCodec: "auto",
             Keys.videoBitrateKbps: 0,
@@ -110,13 +123,19 @@ public final class SettingsStore: ObservableObject {
         ringStyle = RingVisualStyle(rawValue: defaults.string(forKey: Keys.ringStyle) ?? "") ?? .glass
         accentColorHex = defaults.string(forKey: Keys.accentColorHex) ?? "#0A84FF"
         launchAtLogin = defaults.bool(forKey: Keys.launchAtLogin)
-        revealOnConvert = defaults.bool(forKey: Keys.revealOnConvert)
+        revealOnConvert = defaults.object(forKey: Keys.revealOnConvert) as? Bool ?? false
+        outputFolderPath = defaults.string(forKey: Keys.outputFolderPath) ?? ""
+        uiLanguage = defaults.string(forKey: Keys.uiLanguage) ?? "en"
         if let stored = defaults.stringArray(forKey: Keys.enabledActions) {
             var enabled = Set(stored)
             // Actions added in later versions are enabled once for existing users.
             if !defaults.bool(forKey: Keys.extractTextMigrated) {
                 enabled.insert(ActionKind.extractText.rawValue)
                 defaults.set(true, forKey: Keys.extractTextMigrated)
+            }
+            if !defaults.bool(forKey: Keys.advertisedActionsMigrated) {
+                enabled.formUnion(ActionCatalog.defaultEnabled)
+                defaults.set(true, forKey: Keys.advertisedActionsMigrated)
             }
             let valid = Set(ActionKind.allCases.map(\.rawValue))
             enabledActions = enabled.intersection(valid)
@@ -143,5 +162,9 @@ public final class SettingsStore: ObservableObject {
         } else {
             enabledActions.remove(kind.rawValue)
         }
+    }
+
+    public func enableAllAdvertisedActions() {
+        enabledActions = ActionCatalog.defaultEnabled
     }
 }

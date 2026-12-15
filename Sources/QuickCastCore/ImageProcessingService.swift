@@ -25,27 +25,12 @@ public enum ImageProcessingService {
         }
 
         static func loadImage(from url: URL) throws -> CGImage {
-            let source = try makeSource(url)
-            guard let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
-                throw unsupportedImageError(for: url)
-            }
-            return image
+            try ImageRasterizer.cgImage(from: url)
         }
 
         /// Loads an image with its EXIF orientation applied, so downstream geometry is upright.
         static func loadOrientedImage(from url: URL) throws -> CGImage {
-            let source = try makeSource(url)
-            let options: CFDictionary = [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-            ] as CFDictionary
-            if let oriented = CGImageSourceCreateThumbnailAtIndex(source, 0, options) {
-                return oriented
-            }
-            guard let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
-                throw unsupportedImageError(for: url)
-            }
-            return image
+            try ImageRasterizer.cgImage(from: url)
         }
 
         /// Builds a specific, actionable error for a file ImageIO cannot decode.
@@ -95,16 +80,7 @@ public enum ImageProcessingService {
         }
 
         static func uniqueURL(for source: URL, format: OutputImageFormat, suffix: String = "", directory: URL? = nil) -> URL {
-            let dir = directory ?? source.deletingLastPathComponent()
-            let base = source.deletingPathExtension().lastPathComponent
-            let stem = suffix.isEmpty ? base : "\(base) \(suffix)"
-            var url = dir.appendingPathComponent("\(stem).\(format.fileExtension)")
-            var counter = 2
-            while FileManager.default.fileExists(atPath: url.path) {
-                url = dir.appendingPathComponent("\(stem) \(counter).\(format.fileExtension)")
-                counter += 1
-            }
-            return url
+            OutputLocation.uniqueFile(for: source, ext: format.fileExtension, suffix: suffix, directory: directory)
         }
 
         static func draw(_ image: CGImage, width: Int, height: Int, background: CGColor? = nil) throws -> CGImage {
@@ -149,9 +125,13 @@ public enum ImageProcessingService {
     public static func convert(_ urls: [URL], to format: OutputImageFormat, quality: CGFloat? = nil) throws -> [URL] {
         guard !urls.isEmpty else { throw ProcessingError.noInput }
         return try urls.map { url in
-            let source = try Codec.makeSource(url)
             if !canEncode(format), MediaConversionService.canEncodeImage(format) {
                 return try MediaConversionService.convertImage(url, to: format)
+            }
+            guard let source = try? Codec.makeSource(url) else {
+                let image = try ImageRasterizer.cgImage(from: url)
+                let output = Codec.uniqueURL(for: url, format: format)
+                return try Codec.save(image, to: output, format: format, quality: quality)
             }
             let output = Codec.uniqueURL(for: url, format: format)
             guard let destination = CGImageDestinationCreateWithURL(
@@ -304,9 +284,17 @@ public enum ImageProcessingService {
         for (key, label) in keys {
             if let value = properties[key] { result[label] = "\(value)" }
         }
+        if let tiff = properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any] {
+            if let make = tiff[kCGImagePropertyTIFFMake] { result["Camera make"] = "\(make)" }
+            if let model = tiff[kCGImagePropertyTIFFModel] { result["Camera model"] = "\(model)" }
+        }
         if let exif = properties[kCGImagePropertyExifDictionary] as? [CFString: Any] {
-            if let make = exif[kCGImagePropertyExifLensMake] { result["Camera make"] = "\(make)" }
-            if let model = exif[kCGImagePropertyExifLensModel] { result["Camera model"] = "\(model)" }
+            if result["Camera make"] == nil, let make = exif[kCGImagePropertyExifLensMake] {
+                result["Lens make"] = "\(make)"
+            }
+            if result["Camera model"] == nil, let model = exif[kCGImagePropertyExifLensModel] {
+                result["Lens model"] = "\(model)"
+            }
             if let fNumber = exif[kCGImagePropertyExifFNumber] { result["F-number"] = "\(fNumber)" }
             if let exposure = exif[kCGImagePropertyExifExposureTime] { result["Exposure"] = "\(exposure)" }
             if let iso = exif[kCGImagePropertyExifISOSpeedRatings] { result["ISO"] = "\(iso)" }
@@ -328,7 +316,9 @@ public enum ImageProcessingService {
         let request = VNDetectFaceRectanglesRequest()
         let handler = VNImageRequestHandler(ciImage: ciImage, options: [:])
         try handler.perform([request])
-        guard let faces = request.results, !faces.isEmpty else { return url }
+        guard let faces = request.results, !faces.isEmpty else {
+            throw ProcessingError.failed("No faces detected in \(url.lastPathComponent).")
+        }
 
         let extent = ciImage.extent
         var output = ciImage
@@ -359,11 +349,12 @@ public enum ImageProcessingService {
         let extent = ciImage.extent
         var output = ciImage
         for rect in rects {
+            let flipped = topLeftToBottomLeft(rect)
             let region = CGRect(
-                x: rect.origin.x * extent.width,
-                y: rect.origin.y * extent.height,
-                width: rect.width * extent.width,
-                height: rect.height * extent.height
+                x: flipped.origin.x * extent.width,
+                y: flipped.origin.y * extent.height,
+                width: flipped.width * extent.width,
+                height: flipped.height * extent.height
             ).intersection(extent)
             let black = CIImage(color: .black).cropped(to: region)
             output = black.composited(over: output)
@@ -470,7 +461,7 @@ public enum ImageProcessingService {
         for (index, image) in images.enumerated() {
             let column = index % cols, row = index / cols
             let x = gap + column * (cell + gap)
-            let y = gap + row * (cell + gap)
+            let y = height - gap - (row + 1) * cell - row * gap
             let scale = min(CGFloat(cell) / CGFloat(image.width), CGFloat(cell) / CGFloat(image.height))
             let drawW = CGFloat(image.width) * scale, drawH = CGFloat(image.height) * scale
             context.draw(image, in: CGRect(x: CGFloat(x) + (CGFloat(cell) - drawW) / 2, y: CGFloat(y) + (CGFloat(cell) - drawH) / 2, width: drawW, height: drawH))
@@ -525,9 +516,10 @@ public enum ImageProcessingService {
             let color = CGColor(red: rgba.r, green: rgba.g, blue: rgba.b, alpha: 1)
             context.setStrokeColor(color)
             context.setFillColor(color)
+            let flipped = topLeftToBottomLeft(item.rect)
             let rect = CGRect(
-                x: item.rect.minX * w, y: item.rect.minY * h,
-                width: item.rect.width * w, height: item.rect.height * h
+                x: flipped.minX * w, y: flipped.minY * h,
+                width: flipped.width * w, height: flipped.height * h
             )
             switch item.kind {
             case .rectangle:
@@ -574,6 +566,11 @@ public enum ImageProcessingService {
     }
 
     // MARK: - Utilities
+
+    /// Converts a normalized top-left rect (UI / crop editor) to CG/CI bottom-left space.
+    static func topLeftToBottomLeft(_ rect: CGRect) -> CGRect {
+        CGRect(x: rect.origin.x, y: 1 - rect.origin.y - rect.height, width: rect.width, height: rect.height)
+    }
 
     private static func rgba(hex: String) -> (r: CGFloat, g: CGFloat, b: CGFloat) {
         var value = hex.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -1,32 +1,64 @@
 import AppKit
 import SwiftUI
+import QuickCastCore
 
-/// Presents an interactive crop editor and returns the chosen normalized rectangle
-/// (top-left origin, 0...1).
+enum ImageMarkupMode {
+    case crop, redact, annotate
+
+    var title: String {
+        switch self {
+        case .crop: return L10n.string("Crop", ru: "Кадрировать")
+        case .redact: return L10n.string("Redact Area", ru: "Закрасить")
+        case .annotate: return L10n.string("Annotate", ru: "Подписать")
+        }
+    }
+
+    var confirm: String {
+        switch self {
+        case .crop: return L10n.string("Crop", ru: "Обрезать")
+        case .redact: return L10n.string("Redact", ru: "Закрасить")
+        case .annotate: return L10n.string("Add", ru: "Добавить")
+        }
+    }
+}
+
+struct ImageMarkupResult {
+    let rect: CGRect
+    let text: String
+}
+
+/// Interactive editor: crop, redact or annotate with a top-left normalized rectangle.
 @MainActor
 final class CropEditorController: NSWindowController, NSWindowDelegate {
     private var completion: ((CGRect?) -> Void)?
+    private var markupCompletion: ((ImageMarkupResult?) -> Void)?
     private var finished = false
     private static var active: CropEditorController?
 
-    init(image: NSImage, completion: @escaping (CGRect?) -> Void) {
-        self.completion = completion
+    init(image: NSImage, mode: ImageMarkupMode = .crop, completion: @escaping (ImageMarkupResult?) -> Void) {
+        self.markupCompletion = completion
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 760, height: 560),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
         )
-        window.title = "Crop"
+        window.title = mode.title
         super.init(window: window)
         window.delegate = self
-        let view = CropEditorView(image: image) { [weak self] rect in
-            self?.finish(rect)
+        let view = CropEditorView(image: image, mode: mode) { [weak self] result in
+            self?.finishMarkup(result)
         } onCancel: { [weak self] in
-            self?.finish(nil)
+            self?.finishMarkup(nil)
         }
         window.contentViewController = NSHostingController(rootView: view)
         window.center()
+    }
+
+    convenience init(image: NSImage, completion: @escaping (CGRect?) -> Void) {
+        self.init(image: image, mode: .crop) { result in
+            completion(result?.rect)
+        }
     }
 
     required init?(coder: NSCoder) {
@@ -42,6 +74,15 @@ final class CropEditorController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    static func requestMarkup(for image: NSImage, mode: ImageMarkupMode) async -> ImageMarkupResult? {
+        await withCheckedContinuation { continuation in
+            let controller = CropEditorController(image: image, mode: mode) { result in
+                continuation.resume(returning: result)
+            }
+            controller.present()
+        }
+    }
+
     func present() {
         Self.active = self
         NSApp.setActivationPolicy(.regular)
@@ -51,29 +92,53 @@ final class CropEditorController: NSWindowController, NSWindowDelegate {
     }
 
     private func finish(_ rect: CGRect?) {
+        finishMarkup(rect.map { ImageMarkupResult(rect: $0, text: "") })
+    }
+
+    private func finishMarkup(_ result: ImageMarkupResult?) {
         guard !finished else { return }
         finished = true
         let callback = completion
+        let markup = markupCompletion
         completion = nil
+        markupCompletion = nil
         window?.close()
         NSApp.setActivationPolicy(.accessory)
         Self.active = nil
-        callback?(rect)
+        markup?(result)
+        callback?(result?.rect)
     }
 
     func windowWillClose(_ notification: Notification) {
-        finish(nil)
+        finishMarkup(nil)
     }
 }
 
 struct CropEditorView: View {
     let image: NSImage
+    var mode: ImageMarkupMode = .crop
+    var onMarkup: ((ImageMarkupResult) -> Void)?
     let onCrop: (CGRect) -> Void
     let onCancel: () -> Void
 
     @State private var rect = CGRect(x: 0.1, y: 0.1, width: 0.8, height: 0.8)
     @State private var moveStart: (rect: CGRect, origin: CGPoint)?
     @State private var resizeStart: (rect: CGRect, origin: CGPoint)?
+    @State private var annotation = ""
+
+    init(image: NSImage, onCrop: @escaping (CGRect) -> Void, onCancel: @escaping () -> Void) {
+        self.image = image
+        self.onCrop = onCrop
+        self.onCancel = onCancel
+    }
+
+    init(image: NSImage, mode: ImageMarkupMode, onMarkup: @escaping (ImageMarkupResult) -> Void, onCancel: @escaping () -> Void) {
+        self.image = image
+        self.mode = mode
+        self.onMarkup = onMarkup
+        self.onCrop = { onMarkup(ImageMarkupResult(rect: $0, text: "")) }
+        self.onCancel = onCancel
+    }
 
     var body: some View {
         VStack(spacing: 8) {
@@ -92,7 +157,7 @@ struct CropEditorView: View {
                         .mask(holeMask(full: CGRect(origin: .zero, size: geo.size), hole: crop))
 
                     Rectangle()
-                        .stroke(Color.white, lineWidth: 2)
+                        .stroke(mode == .redact ? Color.red : Color.white, lineWidth: 2)
                         .frame(width: crop.width, height: crop.height)
                         .position(x: crop.midX, y: crop.midY)
                         .gesture(moveGesture(fitted: fitted))
@@ -104,11 +169,24 @@ struct CropEditorView: View {
                         .gesture(resizeGesture(fitted: fitted))
                 }
             }
+            if mode == .annotate {
+                TextField(L10n.string("Text to draw", ru: "Текст"), text: $annotation)
+                    .textFieldStyle(.roundedBorder)
+                    .padding(.horizontal)
+            }
             HStack {
                 Spacer()
-                Button("Cancel", action: onCancel)
-                Button("Crop") { onCrop(rect) }
-                    .keyboardShortcut(.defaultAction)
+                Button(L10n.string("Cancel", ru: "Отмена"), action: onCancel)
+                Button(mode.confirm) {
+                    let result = ImageMarkupResult(rect: rect, text: annotation)
+                    if let onMarkup {
+                        onMarkup(result)
+                    } else {
+                        onCrop(rect)
+                    }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(mode == .annotate && annotation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             .padding([.horizontal, .bottom])
         }

@@ -78,4 +78,13 @@ final class PDFProcessingServiceTests: XCTestCase {
         let locked = PDFDocument(url: protected)
         XCTAssertEqual(locked?.isLocked, true)
     }
+
+    func testDecryptUnlockedCopy() throws {
+        let pdf = try makePDF("enc2", pages: 1)
+        let protected = try PDFProcessingService.encrypt(pdf, password: "secret")
+        let unlocked = try PDFProcessingService.decrypt(protected, password: "secret")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: unlocked.path))
+        let document = PDFDocument(url: unlocked)
+        XCTAssertEqual(document?.isLocked, false)
+    }
 }

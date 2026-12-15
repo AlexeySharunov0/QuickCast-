@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import QuickCastCore
 
 /// A transient, non-interactive status toast shown near the bottom of the screen.
 @MainActor
@@ -48,10 +49,10 @@ final class ToastController {
     }
 
     /// Shows an indeterminate progress HUD; call `hideProgress` when the work completes.
-    func showProgress(_ text: String) {
+    func showProgress(_ text: String, onCancel: (() -> Void)? = nil) {
         if progressPanel == nil {
             let panel = NSPanel(
-                contentRect: NSRect(x: 0, y: 0, width: 240, height: 60),
+                contentRect: NSRect(x: 0, y: 0, width: 280, height: 68),
                 styleMask: [.borderless, .nonactivatingPanel],
                 backing: .buffered,
                 defer: false
@@ -60,13 +61,14 @@ final class ToastController {
             panel.backgroundColor = .clear
             panel.hasShadow = true
             panel.level = .statusBar
-            panel.ignoresMouseEvents = true
+            panel.ignoresMouseEvents = onCancel == nil
             panel.isReleasedWhenClosed = false
             progressPanel = panel
         }
         guard let progressPanel else { return }
-        progressPanel.contentView = NSHostingView(rootView: ProgressHUDView(text: text))
-        progressPanel.setContentSize(NSSize(width: 240, height: 60))
+        progressPanel.ignoresMouseEvents = onCancel == nil
+        progressPanel.contentView = NSHostingView(rootView: ProgressHUDView(text: text, onCancel: onCancel))
+        progressPanel.setContentSize(NSSize(width: 280, height: 68))
         positionBottomCenter(progressPanel)
         progressPanel.orderFrontRegardless()
     }
@@ -78,6 +80,7 @@ final class ToastController {
 
 private struct ProgressHUDView: View {
     let text: String
+    var onCancel: (() -> Void)?
 
     var body: some View {
         HStack(spacing: 12) {
@@ -86,6 +89,10 @@ private struct ProgressHUDView: View {
             Text(text)
                 .font(.system(size: 13, weight: .medium))
                 .lineLimit(1)
+            if let onCancel {
+                Button(L10n.string("Cancel", ru: "Отмена"), action: onCancel)
+                    .controlSize(.small)
+            }
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 14)

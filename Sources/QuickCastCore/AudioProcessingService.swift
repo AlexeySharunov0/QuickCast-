@@ -32,7 +32,7 @@ public enum AudioProcessingService {
     public static func convert(_ url: URL, to format: AudioOutputFormat) throws -> URL {
         if format == .m4a {
             let asset = AVURLAsset(url: url)
-            let output = AVSupport.unique(url, ext: "m4a", suffix: "")
+            let output = OutputLocation.uniqueFile(for: url, ext: "m4a")
             return try AVSupport.export(asset, outputURL: output, preset: AVAssetExportPresetAppleM4A, fileType: .m4a)
         }
         // WAV / AIFF / CAF: decode to PCM and write via AVAudioFile.
@@ -40,11 +40,16 @@ public enum AudioProcessingService {
     }
 
     public static func compress(_ url: URL) throws -> URL {
-        // Compression is approximated by transcoding to a compact M4A (AAC).
+        if MediaConversionService.isAvailable {
+            return try MediaConversionService.compressAudio(url, settings: SettingsStore.shared.mediaSettings)
+        }
         return try convert(url, to: .m4a)
     }
 
     public static func trim(_ url: URL, start: Double, end: Double) throws -> URL {
+        if MediaConversionService.isAvailable {
+            return try MediaConversionService.trimAudio(url, start: start, end: end, settings: SettingsStore.shared.mediaSettings)
+        }
         let asset = AVURLAsset(url: url)
         let duration = CMTimeGetSeconds(asset.duration)
         let startSeconds = max(0, min(start, duration))
@@ -54,12 +59,15 @@ public enum AudioProcessingService {
             start: CMTime(seconds: startSeconds, preferredTimescale: 600),
             end: CMTime(seconds: endSeconds, preferredTimescale: 600)
         )
-        let output = AVSupport.unique(url, ext: "m4a", suffix: "trimmed")
+        let output = OutputLocation.uniqueFile(for: url, ext: "m4a", suffix: "trimmed")
         return try AVSupport.export(asset, outputURL: output, preset: AVAssetExportPresetAppleM4A, fileType: .m4a, timeRange: range)
     }
 
     public static func changeSpeed(_ url: URL, multiplier: Double) throws -> URL {
         guard multiplier > 0 else { throw ProcessingError.failed("Invalid speed") }
+        if MediaConversionService.isAvailable {
+            return try MediaConversionService.changeAudioSpeed(url, multiplier: multiplier, settings: SettingsStore.shared.mediaSettings)
+        }
         let asset = AVURLAsset(url: url)
         guard let track = asset.tracks(withMediaType: .audio).first else {
             throw ProcessingError.failed("No audio track")
@@ -69,13 +77,16 @@ public enum AudioProcessingService {
         let compTrack = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)!
         try compTrack.insertTimeRange(range, of: track, at: .zero)
         compTrack.scaleTimeRange(range, toDuration: CMTime(seconds: asset.duration.seconds / multiplier, preferredTimescale: 600))
-        let output = AVSupport.unique(url, ext: "m4a", suffix: "\(multiplier)x")
+        let output = OutputLocation.uniqueFile(for: url, ext: "m4a", suffix: "\(multiplier)x")
         return try AVSupport.export(composition, outputURL: output, preset: AVAssetExportPresetAppleM4A, fileType: .m4a)
     }
 
     public static func extractFromVideo(_ url: URL) throws -> URL {
+        if MediaConversionService.isAvailable {
+            return try MediaConversionService.convertAudio(url, to: .m4a, settings: SettingsStore.shared.mediaSettings)
+        }
         let asset = AVURLAsset(url: url)
-        let output = AVSupport.unique(url, ext: "m4a", suffix: "audio")
+        let output = OutputLocation.uniqueFile(for: url, ext: "m4a", suffix: "audio")
         return try AVSupport.export(asset, outputURL: output, preset: AVAssetExportPresetAppleM4A, fileType: .m4a)
     }
 
@@ -91,7 +102,7 @@ public enum AudioProcessingService {
             AVLinearPCMIsFloatKey: false,
             AVLinearPCMIsBigEndianKey: format == .aiff,
         ]
-        let output = AVSupport.unique(url, ext: format.fileExtension, suffix: "")
+        let output = OutputLocation.uniqueFile(for: url, ext: format.fileExtension)
         let outputFile = try AVAudioFile(forWriting: output, settings: formatSettings)
         guard let buffer = AVAudioPCMBuffer(pcmFormat: input.processingFormat, frameCapacity: 16384) else {
             throw ProcessingError.failed("Could not allocate audio buffer")

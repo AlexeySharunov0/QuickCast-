@@ -24,6 +24,7 @@ final class ActionDispatcher {
     /// Dispatches a ring item. If the item is a dynamic "convert to X" action, it runs
     /// the conversion engine; otherwise it falls back to the static action handler.
     func perform(item: RingItem, files: [URL]) async {
+        RecentFilesStore.shared.record(files: files, action: item.action, convertTarget: item.convertTarget)
         if let target = item.convertTarget {
             do {
                 try await convert(files: files, to: target)
@@ -54,7 +55,10 @@ final class ActionDispatcher {
             if fontConfirmation == .cancelled { return }
         }
 
-        toast.showProgress("Converting…")
+        ProcessingCancellation.begin()
+        toast.showProgress(L10n.string("Converting…", ru: "Конвертация…")) {
+            ProcessingCancellation.cancel()
+        }
         defer { toast.hideProgress() }
         let fontPolicy = fontConfirmation.policy
         let outputs = try await runOffloaded {
@@ -109,6 +113,17 @@ final class ActionDispatcher {
         }
     }
 
+    func replay(_ item: RecentWorkItem) async {
+        let files = item.fileURLs.filter { FileManager.default.fileExists(atPath: $0.path) }
+        guard !files.isEmpty else {
+            toast.show(L10n.string("Those files are no longer available.", ru: "Эти файлы больше недоступны."))
+            return
+        }
+        let action = ActionKind(rawValue: item.action) ?? .convert
+        let target = item.convertTarget.flatMap(FileFormat.init(rawValue:))
+        await perform(item: RingItem(title: item.title, symbol: "arrow.clockwise", action: action, convertTarget: target), files: files)
+    }
+
     func perform(_ action: ActionKind, files: [URL]) async {
         do {
             switch action {
@@ -133,7 +148,7 @@ final class ActionDispatcher {
             case .removeBackground: try await processImages(files, message: "Background removed") { try ImageProcessingService.removeBackground($0) }
             case .replaceBackground: try await replaceBackground(files)
             case .addShadow: try await processImages(files, message: "Shadow added") { try ImageProcessingService.addShadow($0) }
-            case .blurFaces: try await processImages(files, message: "Faces blurred") { try ImageProcessingService.blurFaces($0) }
+            case .blurFaces: try await processImages(files, message: L10n.string("Faces blurred", ru: "Лица размыты")) { try ImageProcessingService.blurFaces($0) }
             case .readQR: await readQR(files)
             case .makeCollage: try await makeCollage(files)
             case .imageMetadata: showImageMetadata(files)
@@ -148,6 +163,7 @@ final class ActionDispatcher {
             case .pdfSign: try await signPDF(files)
             case .pdfFillForm: try await fillPDFForm(files)
             case .pdfEncrypt: try await encryptPDF(files)
+            case .pdfDecrypt: try await decryptPDF(files)
             case .pdfToImages: try await processFiles(files, message: "Converted to images") { try PDFProcessingService.toImages($0.first ?? $0[0]) }
             case .pdfFromImages: try await processFiles(files, message: "Converted to PDF") { try [PDFProcessingService.fromImages($0)] }
             case .pdfExtractText: await pdfText(files, ocr: false)
@@ -168,6 +184,7 @@ final class ActionDispatcher {
             case .audioConvertM4A: try await processAudio(files, message: "Converted") { try AudioProcessingService.convert($0, to: .m4a) }
             case .audioConvertWAV: try await processAudio(files, message: "Converted") { try AudioProcessingService.convert($0, to: .wav) }
             case .audioConvertAIFF: try await processAudio(files, message: "Converted") { try AudioProcessingService.convert($0, to: .aiff) }
+            case .audioCompress: try await processAudio(files, message: L10n.string("Compressed", ru: "Сжато")) { try AudioProcessingService.compress($0) }
             case .audioTrim: try await trimAudio(files)
             case .audioSpeed: try await speedAudio(files)
             case .audioExtract: try await processAudio(files, message: "Audio extracted") { try AudioProcessingService.extractFromVideo($0) }
@@ -212,7 +229,10 @@ final class ActionDispatcher {
 
     private func processVideos(_ files: [URL], message: String, op: @escaping (URL) throws -> URL) async throws {
         guard !files.isEmpty else { return }
-        toast.showProgress("Processing video…")
+        ProcessingCancellation.begin()
+        toast.showProgress(L10n.string("Processing video…", ru: "Обработка видео…")) {
+            ProcessingCancellation.cancel()
+        }
         defer { toast.hideProgress() }
         let outputs = try await runOffloaded { try files.map { try op($0) } }
         revealAndToast(outputs, message: message)
@@ -220,7 +240,10 @@ final class ActionDispatcher {
 
     private func processAudio(_ files: [URL], message: String, op: @escaping (URL) throws -> URL) async throws {
         guard !files.isEmpty else { return }
-        toast.showProgress("Processing audio…")
+        ProcessingCancellation.begin()
+        toast.showProgress(L10n.string("Processing audio…", ru: "Обработка аудио…")) {
+            ProcessingCancellation.cancel()
+        }
         defer { toast.hideProgress() }
         let outputs = try await runOffloaded { try files.map { try op($0) } }
         revealAndToast(outputs, message: message)
@@ -336,18 +359,11 @@ final class ActionDispatcher {
     }
 
     private func resizeImages(_ files: [URL]) async throws {
-        var width: Int?, height: Int?
-        if let wText = Prompts.askText("Resize", question: "New width in pixels (leave empty to specify height):"),
-           let w = Int(wText), w > 0 {
-            width = w
-        } else if let hText = Prompts.askText("Resize", question: "New height in pixels:"),
-                  let h = Int(hText), h > 0 {
-            height = h
-        } else {
-            return
+        guard let size = Prompts.askSize() else { return }
+        let outputs = try await runOffloaded {
+            try ImageProcessingService.resize(files, width: size.width, height: size.height, keepAspect: size.keepAspect)
         }
-        let outputs = try await runOffloaded { try ImageProcessingService.resize(files, width: width, height: height) }
-        revealAndToast(outputs, message: "Resized")
+        revealAndToast(outputs, message: L10n.string("Resized", ru: "Размер изменён"))
     }
 
     private func cropImage(_ files: [URL]) async throws {
@@ -395,22 +411,27 @@ final class ActionDispatcher {
 
     private func redactImage(_ files: [URL]) async throws {
         guard let file = files.first else { return }
-        guard let text = Prompts.askText("Redact", question: "Rectangle as x,y,width,height in percent (e.g. 10,10,30,20):") else { return }
-        guard let rect = Self.parseRect(text) else { toast.show("Invalid rectangle"); return }
-        let outputs = try await runOffloaded { try [ImageProcessingService.redact(file, rects: [rect])] }
-        revealAndToast(outputs, message: "Redacted")
+        guard let image = NSImage(contentsOf: file) else {
+            toast.show(L10n.string("Could not read image", ru: "Не удалось прочитать изображение"))
+            return
+        }
+        guard let markup = await CropEditorController.requestMarkup(for: image, mode: .redact) else { return }
+        let outputs = try await runOffloaded { try [ImageProcessingService.redact(file, rects: [markup.rect])] }
+        revealAndToast(outputs, message: L10n.string("Redacted", ru: "Закрашено"))
     }
 
     private func annotateImage(_ files: [URL]) async throws {
         guard let file = files.first else { return }
-        guard let text = Prompts.askText("Annotate", question: "Text to draw:") else { return }
-        guard let rectText = Prompts.askText("Annotate", question: "Text position x,y,width,height in percent:", defaultValue: "10,10,40,15") else { return }
-        guard let rect = Self.parseRect(rectText) else { toast.show("Invalid position"); return }
+        guard let image = NSImage(contentsOf: file) else {
+            toast.show(L10n.string("Could not read image", ru: "Не удалось прочитать изображение"))
+            return
+        }
+        guard let markup = await CropEditorController.requestMarkup(for: image, mode: .annotate) else { return }
         let annotation = ImageProcessingService.Annotation(
-            kind: .text, rect: rect, text: text, hexColor: SettingsStore.shared.accentColorHex
+            kind: .text, rect: markup.rect, text: markup.text, hexColor: SettingsStore.shared.accentColorHex
         )
         let outputs = try await runOffloaded { try [ImageProcessingService.annotate(file, items: [annotation])] }
-        revealAndToast(outputs, message: "Annotated")
+        revealAndToast(outputs, message: L10n.string("Annotated", ru: "Подписано"))
     }
 
     private static func parseRect(_ text: String) -> CGRect? {
@@ -424,20 +445,16 @@ final class ActionDispatcher {
 
     private func reorderPDF(_ files: [URL]) async throws {
         guard let file = files.first else { return }
-        let count = PDFProcessingService.pageCount(file)
-        guard let text = Prompts.askText("Reorder", question: "Page order, 1-based (e.g. 3,1,2):") else { return }
-        let order = text.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }.map { $0 - 1 }
-        guard order.count == count else { toast.show("Expected \(count) page numbers"); return }
-        let outputs = try await runOffloaded { try [PDFProcessingService.reorder(file, order: order)] }
-        revealAndToast(outputs, message: "Reordered")
+        guard let result = await PDFPagesEditorController.request(pdfURL: file) else { return }
+        let outputs = try await runOffloaded { try [PDFProcessingService.reorder(file, order: result.order)] }
+        revealAndToast(outputs, message: L10n.string("Reordered", ru: "Порядок изменён"))
     }
 
     private func deletePDFPages(_ files: [URL]) async throws {
         guard let file = files.first else { return }
-        guard let text = Prompts.askText("Delete Pages", question: "Pages to delete, 1-based (e.g. 1,3):") else { return }
-        let indices = Set(text.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }.map { $0 - 1 })
-        let outputs = try await runOffloaded { try [PDFProcessingService.deletePages(file, indices: indices)] }
-        revealAndToast(outputs, message: "Pages deleted")
+        guard let result = await PDFPagesEditorController.request(pdfURL: file) else { return }
+        let outputs = try await runOffloaded { try [PDFProcessingService.deletePages(file, indices: result.deleted)] }
+        revealAndToast(outputs, message: L10n.string("Pages deleted", ru: "Страницы удалены"))
     }
 
     private func signPDF(_ files: [URL]) async throws {
@@ -461,7 +478,11 @@ final class ActionDispatcher {
 
     private func fillPDFForm(_ files: [URL]) async throws {
         guard let file = files.first else { return }
-        guard let text = Prompts.askText("Fill Form", question: "field=value pairs separated by ; (e.g. Name=Jane;City=Paris):") else { return }
+        let fields = PDFProcessingService.formFieldNames(file)
+        let hint = fields.isEmpty
+            ? L10n.string("field=value pairs separated by ; (e.g. Name=Jane;City=Paris):", ru: "поле=значение через ; (например Name=Jane;City=Paris):")
+            : L10n.string("Fields: \(fields.joined(separator: ", ")). Enter field=value pairs separated by ;", ru: "Поля: \(fields.joined(separator: ", ")). Введите поле=значение через ;")
+        guard let text = Prompts.askText(L10n.string("Fill Form", ru: "Заполнить форму"), question: hint) else { return }
         var values: [String: String] = [:]
         for pair in text.split(separator: ";") {
             let parts = pair.split(separator: "=", maxSplits: 1).map { String($0).trimmingCharacters(in: .whitespaces) }
@@ -475,7 +496,14 @@ final class ActionDispatcher {
         guard let file = files.first else { return }
         guard let password = Prompts.askPassword("Protect PDF"), !password.isEmpty else { return }
         let outputs = try await runOffloaded { try [PDFProcessingService.encrypt(file, password: password)] }
-        revealAndToast(outputs, message: "Protected")
+        revealAndToast(outputs, message: L10n.string("Protected", ru: "Защищено"))
+    }
+
+    private func decryptPDF(_ files: [URL]) async throws {
+        guard let file = files.first else { return }
+        guard let password = Prompts.askPassword(L10n.string("Unlock PDF", ru: "Снять пароль PDF")), !password.isEmpty else { return }
+        let outputs = try await runOffloaded { try [PDFProcessingService.decrypt(file, password: password)] }
+        revealAndToast(outputs, message: L10n.string("Unlocked", ru: "Пароль снят"))
     }
 
     private func pdfText(_ files: [URL], ocr: Bool) async {

@@ -17,7 +17,8 @@ public enum FileTypeDetector {
         }
         let ext = url.pathExtension.lowercased()
         // ".ts" is ambiguous: TypeScript (text) vs MPEG transport stream (binary).
-        if ext == "ts", let bytes = FileFormatRegistry.readBytes(url), FileFormatRegistry.looksLikeText(bytes) {
+        if ext == "ts", let bytes = FileFormatRegistry.readBytes(url, count: 256),
+           FileFormatRegistry.looksLikeText(bytes) {
             return .source
         }
         if !ext.isEmpty {

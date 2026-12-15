@@ -26,11 +26,11 @@ the complete [step-by-step build and install guide](#install--build-from-zero) b
 
 | Ring | Actions |
 | --- | --- |
-| **Image** | Convert HEIC/PNG/JPEG/WebP/GIF/TIFF/BMP/PDF · Compress (quality) · Resize (aspect) · Crop · Remove/replace background (Vision) · Add shadow · Blur faces · Redact · Annotate · Read QR · Collage · Image info · batch · Extract Text (OCR) |
-| **PDF** | Reorder · Delete pages · Compress · Page numbers · **Sign Document** (draw/type/import, place, move, resize, zoom) · Fill forms · Protect with password · PDF↔images · Extract Text (per-page OCR fallback) · OCR (Vision) |
+| **Image** | Convert HEIC/PNG/JPEG/WebP/GIF/TIFF/BMP/SVG/RAW/PDF · Compress (quality) · Resize (width/height + aspect) · Crop · Remove/replace background (Vision) · Add shadow · Blur faces · Redact/Annotate (visual editor) · Read QR · Collage · Image info · batch · Extract Text (OCR) |
+| **PDF** | Reorder/delete pages (visual) · Compress · Page numbers · **Sign Document** (draw/type/import, place, move, resize, zoom) · Fill forms · Protect / remove password · PDF↔images · Extract Text (per-page OCR fallback) · OCR (Vision) |
 | **Documents** | Layout-preserving Office conversion via **LibreOffice headless** — DOC/DOCX/DOCM/RTF/ODT/HTML/XLS/XLSX/XLSM/ODS/CSV/PPT/PPTX/PPTM/ODP → PDF and other Office formats · Plain text/Markdown → PDF (built-in) · Extract Text (documents, PDF, images, iWork, ebooks, archives, media) |
-| **Video** | Convert MP4/MOV/MKV/WebM/AVI/WMV/M4V/MPEG/3GP/TS/FLV via **FFmpeg** (codec, bitrate and resolution from Settings) · Extract audio (all audio formats) · GIF · Compress · Resolution · Trim · Speed · Extract frames · Transcribe |
-| **Audio** | Convert MP3/M4A/AAC/WAV/AIFF/FLAC/OGG/Opus/CAF/WMA via **FFmpeg** (codec, bitrate and sample rate from Settings) · Compress · Trim · Speed · Extract from video · Transcribe |
+| **Video** | Convert MP4/MOV/MKV/WebM/AVI/WMV/M4V/MPEG/3GP/TS/FLV via **FFmpeg** (codec, bitrate and resolution from Settings) · Extract audio (all audio formats) · GIF · Compress · Trim · Speed · Remove audio · Extract frames · Transcribe. Compress/Trim/Speed/Mute/Frames use FFmpeg so MKV/WebM/AVI/WMV work. |
+| **Audio** | Convert MP3/M4A/AAC/WAV/AIFF/FLAC/OGG/Opus/CAF/WMA via **FFmpeg** (codec, bitrate and sample rate from Settings) · Compress · Trim · Speed · Extract from video · Transcribe. Trim/speed keep the original container when FFmpeg is installed. |
 | **Extract Text** | DOC/DOCX/DOCM/RTF/ODT/TXT/HTML/XML/Markdown, XLS/XLSX/XLSM/ODS/CSV, PPT/PPTX/PPTM/ODP, Pages/Numbers/Keynote (legacy XML, or local app export with Automation permission), PDF (page-by-page OCR for scans), images (PNG/JPEG/HEIC/TIFF/BMP/GIF/WebP via Vision OCR), audio/video (local Whisper + frame OCR), EPUB/MOBI, ZIP/TAR/GZ/BZ2/XZ/ZST/7Z/RAR (recursive), JSON/YAML/TOML/SQL/log/INI/source code |
 | **Files** | File Shelf (floating staging area) |
 | **Quick Tools** | Clipboard history (search + favorites) · Keep Awake · Clean Keyboard |
@@ -39,7 +39,7 @@ QuickCast deliberately omits actions macOS already provides: Duplicate, Rename, 
 Copy, Compress/Extract archive, AirDrop, Get Info, Open, Show in Finder, Copy Path,
 Screenshot, Emoji picker, Color picker, Dark/Light, Lock, Mute, Mission Control and Focus.
 
-All actions are configurable from **Settings → Ring Actions**.
+All actions are configurable from **Settings → Ring Actions** (Enable all advertised actions is one click). Converted files are written next to the original, or into a folder chosen in **Settings → Behavior**. Long FFmpeg jobs show a Cancel button. The menu bar lists recent files and Repeat last action. UI language can be English or Russian.
 
 File types are detected by **content (magic bytes)** first, then extension, then UTType —
 so a PNG renamed to `.jpg` is still treated correctly, and unsupported/corrupted files

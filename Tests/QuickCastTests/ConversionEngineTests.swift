@@ -89,8 +89,9 @@ final class ConversionEngineTests: XCTestCase {
     }
 
     func testSVGAndArchiveHaveNoTargets() {
-        XCTAssertTrue(ConversionEngine.targets(from: .svg).isEmpty)
+        XCTAssertFalse(ConversionEngine.targets(from: .svg).isEmpty, "SVG is rasterized then converted")
         XCTAssertTrue(ConversionEngine.targets(from: .zip).isEmpty)
+        XCTAssertTrue(ConversionEngine.targets(from: .raw).contains(.png))
     }
 
     // MARK: - Real conversions

@@ -119,10 +119,11 @@ final class ImageProcessingServiceTests: XCTestCase {
         XCTAssertEqual(metadata["Pixel height"], "60")
     }
 
-    func testBlurFacesWithNoFaceReturnsOriginal() throws {
+    func testBlurFacesWithNoFaceThrows() throws {
         let source = try makeImage("noface.png")
-        let output = try ImageProcessingService.blurFaces(source)
-        XCTAssertEqual(output.path, source.path)
+        XCTAssertThrowsError(try ImageProcessingService.blurFaces(source)) { error in
+            XCTAssertTrue(error.localizedDescription.lowercased().contains("face"), error.localizedDescription)
+        }
     }
 
     func testCollage() throws {

@@ -32,6 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.overlay = overlay
         self.menuBar = MenuBarController(
             overlay: overlay,
+            dispatcher: dispatcher,
             onOpenSettings: { [weak self] in self?.openSettings() },
             onOpenWelcome: { [weak self] in self?.openWelcome() },
             onOpenAccessibility: { [weak self] in self?.checkAccessibility() }

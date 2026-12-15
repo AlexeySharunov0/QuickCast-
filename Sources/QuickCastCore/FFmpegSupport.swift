@@ -12,6 +12,49 @@ public struct MediaProbe: Sendable {
     public let formatName: String?
 }
 
+/// Lets a progress HUD cancel the in-flight FFmpeg (or similar) process.
+public enum ProcessingCancellation {
+    private static let lock = NSLock()
+    private static var cancelledFlag = false
+    private static weak var runningProcess: Process?
+
+    public static func begin() {
+        lock.lock()
+        cancelledFlag = false
+        lock.unlock()
+    }
+
+    public static func cancel() {
+        lock.lock()
+        cancelledFlag = true
+        let process = runningProcess
+        lock.unlock()
+        process?.terminate()
+    }
+
+    public static var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelledFlag
+    }
+
+    public static func throwIfCancelled() throws {
+        if isCancelled { throw ProcessingError.cancelled }
+    }
+
+    static func attach(_ process: Process) {
+        lock.lock()
+        runningProcess = process
+        lock.unlock()
+    }
+
+    static func detach(_ process: Process) {
+        lock.lock()
+        if runningProcess === process { runningProcess = nil }
+        lock.unlock()
+    }
+}
+
 /// Shared discovery/run helpers for FFmpeg and friends. FFmpeg is optional: conversions
 /// that need it are hidden when it is not installed.
 public enum FFmpegSupport {
@@ -63,7 +106,9 @@ public enum FFmpegSupport {
         let errPipe = Pipe()
         process.standardOutput = outPipe
         process.standardError = errPipe
+        try ProcessingCancellation.throwIfCancelled()
         try process.run()
+        ProcessingCancellation.attach(process)
 
         var outData = Data()
         var errData = Data()
@@ -79,7 +124,11 @@ public enum FFmpegSupport {
             group.leave()
         }
         process.waitUntilExit()
+        ProcessingCancellation.detach(process)
         group.wait()
+        if ProcessingCancellation.isCancelled {
+            throw ProcessingError.cancelled
+        }
         return RunResult(status: process.terminationStatus, stdout: outData, stderr: errData)
     }
 

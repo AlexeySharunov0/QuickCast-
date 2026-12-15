@@ -47,68 +47,10 @@ public enum OCRService {
     }
 
     static func loadImage(_ url: URL) throws -> CGImage {
-        if let source = CGImageSourceCreateWithURL(url as CFURL, nil) {
-            let options: [CFString: Any] = [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: 4096,
-                kCGImageSourceShouldCacheImmediately: true,
-            ]
-            if let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
-                return image
-            }
-            if let image = CGImageSourceCreateImageAtIndex(source, 0, nil) {
-                return image
-            }
+        do {
+            return try ImageRasterizer.cgImage(from: url, maxPixelSize: 4096)
+        } catch {
+            throw ProcessingError.failed("Could not decode image for OCR: \(url.lastPathComponent)")
         }
-        // SVG and other formats ImageIO cannot decode: try NSImage, then Quick Look.
-        if let image = NSImage(contentsOf: url) {
-            var rect = NSRect(origin: .zero, size: image.size)
-            if let cg = image.cgImage(forProposedRect: &rect, context: nil, hints: nil) {
-                return cg
-            }
-        }
-        if let cg = ffmpegDecodedImage(url) {
-            return cg
-        }
-        if let cg = quickLookThumbnail(url) {
-            return cg
-        }
-        throw ProcessingError.failed("Could not decode image for OCR: \(url.lastPathComponent)")
-    }
-
-    /// Some macOS versions have no ImageIO codec for WebP (or other formats FFmpeg
-    /// understands). Decode one frame to a temporary PNG and continue with Vision.
-    private static func ffmpegDecodedImage(_ url: URL) -> CGImage? {
-        guard let ffmpeg = FFmpegSupport.ffmpeg() else { return nil }
-        let temp = FileManager.default.temporaryDirectory
-            .appendingPathComponent("QuickCast-OCRFallback-\(UUID().uuidString).png")
-        defer { try? FileManager.default.removeItem(at: temp) }
-        let result = try? FFmpegSupport.run(ffmpeg, arguments: [
-            "-nostdin", "-y", "-hide_banner", "-loglevel", "error",
-            "-i", url.path, "-frames:v", "1", temp.path,
-        ])
-        guard result?.status == 0, FileManager.default.fileExists(atPath: temp.path),
-              let source = CGImageSourceCreateWithURL(temp as CFURL, nil) else { return nil }
-        return CGImageSourceCreateImageAtIndex(source, 0, nil)
-    }
-
-    private static func quickLookThumbnail(_ url: URL) -> CGImage? {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("QuickCast-QL-\(UUID().uuidString)", isDirectory: true)
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        guard FileManager.default.fileExists(atPath: "/usr/bin/qlmanage") else { return nil }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/qlmanage")
-        process.arguments = ["-t", "-s", "2048", "-o", directory.path, url.path]
-        process.standardOutput = Pipe()
-        process.standardError = Pipe()
-        do { try process.run() } catch { return nil }
-        process.waitUntilExit()
-        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
-        guard let png = files.first(where: { $0.pathExtension.lowercased() == "png" }) else { return nil }
-        guard let source = CGImageSourceCreateWithURL(png as CFURL, nil) else { return nil }
-        return CGImageSourceCreateImageAtIndex(source, 0, nil)
     }
 }

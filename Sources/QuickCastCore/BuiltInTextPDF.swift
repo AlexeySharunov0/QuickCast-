@@ -17,12 +17,16 @@ enum BuiltInTextPDF {
     }
 
     static func convert(_ url: URL) throws -> URL {
-        let text = try plainText(url)
+        try convert(text: try plainText(url), nextTo: url)
+    }
+
+    static func convert(text: String, nextTo source: URL, title: String? = nil) throws -> URL {
+        let body = title.map { $0 + "\n\n" + text } ?? text
         let attributed = NSAttributedString(
-            string: text,
+            string: body,
             attributes: [.font: NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)]
         )
-        let output = DocumentConversionService.uniqueOutputURL(for: url, ext: "pdf")
+        let output = DocumentConversionService.uniqueOutputURL(for: source, ext: "pdf")
         try render(attributed, to: output)
         return output
     }

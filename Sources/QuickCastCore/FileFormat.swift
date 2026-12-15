@@ -176,7 +176,7 @@ public enum FileFormatRegistry {
         }
     }
 
-    /// Whether the format is an image that ImageIO can rasterize directly.
+    /// Whether the format is an image that ImageIO can rasterize directly (no SVG/RAW).
     public static func isImageIODecodable(_ format: FileFormat) -> Bool {
         switch format {
         case .svg, .raw:
@@ -188,8 +188,27 @@ public enum FileFormatRegistry {
         }
     }
 
+    /// Whether the ring should offer raster image operations (convert/crop/compress…).
+    /// SVG is rasterized via NSImage/Quick Look; RAW is attempted through ImageIO.
+    public static func canRasterize(_ format: FileFormat) -> Bool {
+        switch format {
+        case .jpeg, .png, .heic, .heif, .webp, .gif, .tiff, .bmp, .ico, .icns, .svg, .avif, .raw:
+            return true
+        default:
+            return false
+        }
+    }
+
+    static let rawExtensions: Set<String> = ["raw", "cr2", "cr3", "nef", "arw", "dng", "orf", "rw2", "raf"]
+    static let officeZipExtensions: Set<String> = [
+        "docx", "docm", "xlsx", "xlsm", "pptx", "pptm",
+        "odt", "ods", "odp", "epub", "pages", "numbers", "keynote", "key",
+    ]
+
     // MARK: - Content signatures (magic bytes)
 
+    /// Unambiguous magic prefixes. Ambiguous containers (EBML, Ogg, ASF, TIFF, gzip, ZIP)
+    /// are classified in ``format(fromContent:)`` so siblings are not collapsed.
     static let signatures: [(format: FileFormat, bytes: [UInt8])] = [
         (.png, [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]),
         (.jpeg, [0xFF, 0xD8, 0xFF]),
@@ -198,20 +217,18 @@ public enum FileFormatRegistry {
         (.bmp, [0x42, 0x4D]),
         (.ico, [0x00, 0x00, 0x01, 0x00]),
         (.icns, [0x69, 0x63, 0x6E, 0x73]),
-        (.tiff, [0x49, 0x49, 0x2A, 0x00]),
-        (.tiff, [0x4D, 0x4D, 0x00, 0x2A]),
         (.rar, [0x52, 0x61, 0x72, 0x21, 0x1A, 0x07]),
         (.sevenZip, [0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C]),
-        (.gz, [0x1F, 0x8B]),
         (.bz2, [0x42, 0x5A, 0x68]),
         (.xz, [0xFD, 0x37, 0x7A, 0x58, 0x5A, 0x00]),
         (.zst, [0x28, 0xB5, 0x2F, 0xFD]),
         (.flac, [0x66, 0x4C, 0x61, 0x43]),
-        (.ogg, [0x4F, 0x67, 0x67, 0x53]),
         (.mp3, [0x49, 0x44, 0x33]),           // "ID3"
         (.mp3, [0xFF, 0xFB]),
-        (.mkv, [0x1A, 0x45, 0xDF, 0xA3]),     // EBML (also WebM)
-        (.wmv, [0x30, 0x26, 0xB2, 0x75, 0x8E, 0x66, 0xCF, 0x11]),
+        (.raw, [0x46, 0x55, 0x4A, 0x49, 0x46, 0x49, 0x4C, 0x4D]), // FUJIFILM CCD-RAW
+        (.raw, [0x49, 0x49, 0x52, 0x4F]),     // ORF IIRO
+        (.raw, [0x4D, 0x4D, 0x4F, 0x52]),     // ORF MMOR
+        (.raw, [0x49, 0x49, 0x55, 0x00]),     // Panasonic RW2
     ]
 
     static func readBytes(_ url: URL, count: Int = 16) -> [UInt8]? {
@@ -221,25 +238,64 @@ public enum FileFormatRegistry {
         return [UInt8](data)
     }
 
-    /// Heuristic: does the byte buffer look like printable text (rather than binary)?
+    /// Heuristic: does the byte buffer look like text (ASCII or UTF-8) rather than binary?
+    /// NUL bytes are binary. C0 control characters other than tab/CR/LF are allowed only
+    /// in small amounts so a TypeScript file with UTF-8 comments is still text.
     public static func looksLikeText(_ bytes: [UInt8]) -> Bool {
         guard !bytes.isEmpty else { return false }
+        var controls = 0
         for byte in bytes {
-            if byte == 0x00 || (byte < 0x09) || (byte > 0x0D && byte < 0x20) || byte > 0x7E {
-                return false
-            }
+            if byte == 0x00 { return false }
+            if byte < 0x09 || (byte > 0x0D && byte < 0x20) { controls += 1 }
         }
-        return true
+        return controls * 10 < bytes.count
     }
 
     /// Detects a format from the file's contents (magic bytes). Returns `nil` for
     /// text-based or ambiguous files, where the extension is more reliable.
     public static func format(fromContent url: URL) -> FileFormat? {
-        guard let bytes = readBytes(url, count: 400), bytes.count >= 4 else { return nil }
+        guard let bytes = readBytes(url, count: 4096), bytes.count >= 4 else { return nil }
+        let ext = url.pathExtension.lowercased()
+        let haystack = String(bytes: bytes, encoding: .isoLatin1) ?? ""
 
         // MPEG transport stream: 0x47 sync byte repeats every 188 bytes.
         if bytes.count > 188, bytes[0] == 0x47, bytes[188] == 0x47 {
             return .ts
+        }
+
+        // SVGZ is gzip-compressed SVG — classify as an image, not an archive.
+        if hasPrefix([0x1F, 0x8B], in: bytes) {
+            if ext == "svgz" || ext == "svg" { return .svg }
+            return .gz
+        }
+
+        // EBML: Matroska (.mkv) vs WebM.
+        if hasPrefix([0x1A, 0x45, 0xDF, 0xA3], in: bytes) {
+            if haystack.contains("webm") || ext == "webm" { return .webm }
+            return .mkv
+        }
+
+        // Ogg: Vorbis/Opus/Theora. OpusHead identifies Opus.
+        if hasPrefix([0x4F, 0x67, 0x67, 0x53], in: bytes) {
+            if haystack.contains("OpusHead") || ext == "opus" { return .opus }
+            return .ogg
+        }
+
+        // ASF: WMA (audio) vs WMV (video). Stream type GUIDs live past the header.
+        if hasPrefix([0x30, 0x26, 0xB2, 0x75, 0x8E, 0x66, 0xCF, 0x11], in: bytes) {
+            return classifyASF(bytes, extension: ext)
+        }
+
+        // TIFF-container RAW (CR2/NEF/ARW/DNG/.raw) vs plain TIFF.
+        if hasPrefix([0x49, 0x49, 0x2A, 0x00], in: bytes) || hasPrefix([0x4D, 0x4D, 0x00, 0x2A], in: bytes) {
+            if rawExtensions.contains(ext) { return .raw }
+            if haystack.contains("CR\u{02}") || haystack.contains("DNG") { return .raw }
+            return .tiff
+        }
+
+        // ZIP / OOXML / EPUB / ODF. PK magic is shared; inspect the first entry.
+        if hasPrefix([0x50, 0x4B, 0x03, 0x04], in: bytes) || hasPrefix([0x50, 0x4B, 0x05, 0x06], in: bytes) {
+            return classifyZip(bytes, extension: ext)
         }
 
         for signature in signatures where hasPrefix(signature.bytes, in: bytes) {
@@ -249,6 +305,7 @@ public enum FileFormatRegistry {
         // ISO base-media file format: "ftyp" brand at offset 4.
         if bytes.count > 12, bytes[4] == 0x66, bytes[5] == 0x74, bytes[6] == 0x79, bytes[7] == 0x70 {
             let brand = String(bytes: Array(bytes[8..<12]), encoding: .ascii)?.lowercased() ?? ""
+            if brand.hasPrefix("crx") || brand.hasPrefix("cr3") || brand == "crm1" { return .raw }
             if brand.hasPrefix("heic") || brand.hasPrefix("heix") || brand.hasPrefix("hevc")
                 || brand.hasPrefix("hevx") || brand.hasPrefix("heim") || brand.hasPrefix("heis")
                 || brand == "mif1" { return .heic }
@@ -278,9 +335,83 @@ public enum FileFormatRegistry {
         return nil
     }
 
+    /// ASF audio stream type `{F86969E8-5B4D-11CF-A8FD-00805F5C442B}` vs video
+    /// `{BC19EFC0-5B4D-11CF-A8FD-00805F5C442B}`.
+    private static func classifyASF(_ bytes: [UInt8], extension ext: String) -> FileFormat {
+        let audio: [UInt8] = [0xE8, 0x69, 0x69, 0xF8, 0x4D, 0x5B, 0xCF, 0x11, 0xA8, 0xFD, 0x00, 0x80, 0x5F, 0x5C, 0x44, 0x2B]
+        let video: [UInt8] = [0xC0, 0xEF, 0x19, 0xBC, 0x4D, 0x5B, 0xCF, 0x11, 0xA8, 0xFD, 0x00, 0x80, 0x5F, 0x5C, 0x44, 0x2B]
+        let hasAudio = contains(audio, in: bytes)
+        let hasVideo = contains(video, in: bytes)
+        if hasVideo { return .wmv }
+        if hasAudio { return .wma }
+        if ext == "wma" { return .wma }
+        if ext == "wmv" { return .wmv }
+        return .wmv
+    }
+
+    /// ZIP is shared with Office/EPUB/iWork packages. Prefer the specific format when the
+    /// first local-file name or the extension identifies one; otherwise `.zip`.
+    private static func classifyZip(_ bytes: [UInt8], extension ext: String) -> FileFormat? {
+        if officeZipExtensions.contains(ext) { return nil }
+        let name = zipFirstFilename(bytes)?.lowercased() ?? ""
+        if name == "mimetype" {
+            // EPUB/ODF store the MIME type uncompressed as the first file.
+            if let mime = zipUncompressedPayload(bytes, filename: "mimetype") {
+                if mime.contains("epub") { return .epub }
+                if mime.contains("opendocument.text") { return .odt }
+                if mime.contains("opendocument.spreadsheet") { return .ods }
+                if mime.contains("opendocument.presentation") { return .odp }
+            }
+        }
+        if name == "[content_types].xml" || name.hasPrefix("word/") || name.hasPrefix("xl/")
+            || name.hasPrefix("ppt/") || name.hasPrefix("meta-inf/") {
+            return ext.isEmpty ? .zip : nil
+        }
+        return .zip
+    }
+
+    private static func zipFirstFilename(_ bytes: [UInt8]) -> String? {
+        guard bytes.count >= 30, hasPrefix([0x50, 0x4B, 0x03, 0x04], in: bytes) else { return nil }
+        let nameLen = Int(bytes[26]) | (Int(bytes[27]) << 8)
+        guard nameLen > 0, bytes.count >= 30 + nameLen else { return nil }
+        return String(bytes: bytes[30..<(30 + nameLen)], encoding: .utf8)
+            ?? String(bytes: bytes[30..<(30 + nameLen)], encoding: .isoLatin1)
+    }
+
+    private static func zipUncompressedPayload(_ bytes: [UInt8], filename: String) -> String? {
+        guard bytes.count >= 30, hasPrefix([0x50, 0x4B, 0x03, 0x04], in: bytes) else { return nil }
+        let method = Int(bytes[8]) | (Int(bytes[9]) << 8)
+        guard method == 0 else { return nil }
+        let nameLen = Int(bytes[26]) | (Int(bytes[27]) << 8)
+        let extraLen = Int(bytes[28]) | (Int(bytes[29]) << 8)
+        let size = Int(bytes[22]) | (Int(bytes[23]) << 8) | (Int(bytes[24]) << 16) | (Int(bytes[25]) << 24)
+        let start = 30 + nameLen + extraLen
+        guard size > 0, bytes.count >= start + min(size, 80) else { return nil }
+        let end = min(bytes.count, start + size)
+        return String(bytes: bytes[start..<end], encoding: .utf8)
+            ?? String(bytes: bytes[start..<end], encoding: .isoLatin1)
+    }
+
     private static func hasPrefix(_ prefix: [UInt8], in bytes: [UInt8]) -> Bool {
         guard bytes.count >= prefix.count else { return false }
         for (index, byte) in prefix.enumerated() where bytes[index] != byte { return false }
         return true
+    }
+
+    private static func contains(_ needle: [UInt8], in haystack: [UInt8]) -> Bool {
+        guard needle.count > 0, haystack.count >= needle.count else { return false }
+        let last = haystack.count - needle.count
+        if last < 0 { return false }
+        var index = 0
+        while index <= last {
+            var match = true
+            for (offset, byte) in needle.enumerated() where haystack[index + offset] != byte {
+                match = false
+                break
+            }
+            if match { return true }
+            index += 1
+        }
+        return false
     }
 }

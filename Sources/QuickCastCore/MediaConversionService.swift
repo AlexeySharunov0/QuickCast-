@@ -30,7 +30,7 @@ public struct MediaConversionSettings: Sendable, Equatable {
 public enum MediaConversionService {
 
     public static let audioTargets: [FileFormat] = [.mp3, .m4a, .aac, .wav, .aiff, .flac, .ogg, .opus, .caf, .wma]
-    public static let videoTargets: [FileFormat] = [.mp4, .mov, .mkv, .webm, .avi, .wmv, .m4v, .mpeg, .mpg, .threegp, .ts, .flv]
+    public static let videoTargets: [FileFormat] = [.mp4, .mov, .mkv, .webm, .avi, .wmv, .m4v, .mpeg, .threegp, .ts, .flv]
 
     public static var isAvailable: Bool { FFmpegSupport.isAvailable }
 
@@ -49,7 +49,7 @@ public enum MediaConversionService {
         guard let ffmpeg = FFmpegSupport.ffmpeg() else {
             throw ProcessingError.failed("FFmpeg is required for \(target.displayName) conversion. Install it with: brew install ffmpeg")
         }
-        let output = AVSupport.unique(url, ext: fileExtension(for: target), suffix: "")
+        let output = OutputLocation.uniqueFile(for: url, ext: fileExtension(for: target))
         var arguments = baseArguments(input: url)
         arguments += ["-vn", "-map", "0:a:0?", "-map_metadata", "0"]
         let codec = audioEncoder(for: target, requested: settings.audioCodec)
@@ -116,7 +116,7 @@ public enum MediaConversionService {
         guard let ffmpeg = FFmpegSupport.ffmpeg() else {
             throw ProcessingError.failed("FFmpeg is required for \(target.displayName) conversion. Install it with: brew install ffmpeg")
         }
-        let output = AVSupport.unique(url, ext: fileExtension(for: target), suffix: "")
+        let output = OutputLocation.uniqueFile(for: url, ext: fileExtension(for: target))
         var arguments = baseArguments(input: url)
         arguments += ["-map", "0:v:0?", "-map", "0:a:0?", "-map_metadata", "0"]
 
@@ -176,7 +176,7 @@ public enum MediaConversionService {
         guard let ffmpeg = FFmpegSupport.ffmpeg() else {
             throw ProcessingError.failed("FFmpeg is required for GIF creation. Install it with: brew install ffmpeg")
         }
-        let output = AVSupport.unique(url, ext: "gif", suffix: "")
+        let output = OutputLocation.uniqueFile(for: url, ext: "gif")
         let probe = try? FFmpegSupport.probe(url)
         let width = min(probe?.width ?? 480, 480)
         let filter = "fps=12,scale=\(max(2, width)):-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse"
@@ -198,7 +198,7 @@ public enum MediaConversionService {
         guard let ffmpeg = FFmpegSupport.ffmpeg() else {
             throw ProcessingError.failed("FFmpeg is required to write \(format.rawValue). Install it with: brew install ffmpeg")
         }
-        let output = AVSupport.unique(url, ext: format.fileExtension, suffix: "")
+        let output = OutputLocation.uniqueFile(for: url, ext: format.fileExtension)
         var arguments = baseArguments(input: url)
         switch format {
         case .webp:
@@ -213,6 +213,204 @@ public enum MediaConversionService {
         arguments += [output.path]
         try FFmpegSupport.runChecked(ffmpeg, arguments: arguments)
         return output
+    }
+
+    // MARK: - Compress / trim / speed / mute / frames (FFmpeg)
+
+    public static func compressVideo(_ url: URL, settings: MediaConversionSettings, quality: Double = 0.55) throws -> URL {
+        guard let ffmpeg = FFmpegSupport.ffmpeg() else {
+            throw ProcessingError.failed("FFmpeg is required to compress this video. Install it with: brew install ffmpeg")
+        }
+        let output = OutputLocation.uniqueFile(for: url, ext: "mp4", suffix: "compressed")
+        let crf = Int((18.0 + (1.0 - min(max(quality, 0.1), 1.0)) * 14.0).rounded())
+        var arguments = baseArguments(input: url)
+        arguments += ["-map", "0:v:0?", "-map", "0:a:0?", "-c:v", "libx264", "-crf", "\(crf)", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart"]
+        if let filter = scaleFilter(for: url, maxHeight: settings.videoMaxHeight) {
+            arguments += ["-vf", filter]
+        }
+        arguments += [output.path]
+        try FFmpegSupport.runChecked(ffmpeg, arguments: arguments)
+        return output
+    }
+
+    public static func trimVideo(_ url: URL, start: Double, end: Double) throws -> URL {
+        guard let ffmpeg = FFmpegSupport.ffmpeg() else {
+            throw ProcessingError.failed("FFmpeg is required to trim this video. Install it with: brew install ffmpeg")
+        }
+        guard end > start else { throw ProcessingError.failed("Invalid trim range") }
+        let ext = url.pathExtension.isEmpty ? "mp4" : url.pathExtension.lowercased()
+        let output = OutputLocation.uniqueFile(for: url, ext: ext, suffix: "trimmed")
+        let arguments = baseArguments(input: url) + [
+            "-ss", String(format: "%.3f", start),
+            "-to", String(format: "%.3f", end),
+            "-map", "0", "-c", "copy",
+            output.path,
+        ]
+        do {
+            try FFmpegSupport.runChecked(ffmpeg, arguments: arguments)
+            return output
+        } catch {
+            try? FileManager.default.removeItem(at: output)
+            var fallback = baseArguments(input: url)
+            fallback += [
+                "-ss", String(format: "%.3f", start),
+                "-to", String(format: "%.3f", end),
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+                output.path,
+            ]
+            try FFmpegSupport.runChecked(ffmpeg, arguments: fallback)
+            return output
+        }
+    }
+
+    public static func changeVideoSpeed(_ url: URL, multiplier: Double) throws -> URL {
+        guard multiplier > 0 else { throw ProcessingError.failed("Invalid speed") }
+        guard let ffmpeg = FFmpegSupport.ffmpeg() else {
+            throw ProcessingError.failed("FFmpeg is required to change video speed. Install it with: brew install ffmpeg")
+        }
+        let output = OutputLocation.uniqueFile(for: url, ext: "mp4", suffix: "\(formatSpeed(multiplier))x")
+        let videoFilter = "setpts=\(1.0 / multiplier)*PTS"
+        let audioFilter = atempoFilter(multiplier)
+        var arguments = baseArguments(input: url)
+        arguments += ["-filter_complex", "[0:v]\(videoFilter)[v];[0:a]\(audioFilter)[a]", "-map", "[v]", "-map", "[a]",
+                      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", output.path]
+        do {
+            try FFmpegSupport.runChecked(ffmpeg, arguments: arguments)
+            return output
+        } catch {
+            try? FileManager.default.removeItem(at: output)
+            var videoOnly = baseArguments(input: url)
+            videoOnly += ["-an", "-filter:v", videoFilter, "-c:v", "libx264", "-pix_fmt", "yuv420p", output.path]
+            try FFmpegSupport.runChecked(ffmpeg, arguments: videoOnly)
+            return output
+        }
+    }
+
+    public static func removeAudio(_ url: URL) throws -> URL {
+        guard let ffmpeg = FFmpegSupport.ffmpeg() else {
+            throw ProcessingError.failed("FFmpeg is required to remove audio. Install it with: brew install ffmpeg")
+        }
+        let ext = url.pathExtension.isEmpty ? "mp4" : url.pathExtension.lowercased()
+        let output = OutputLocation.uniqueFile(for: url, ext: ext, suffix: "muted")
+        var arguments = baseArguments(input: url)
+        arguments += ["-map", "0:v:0", "-an", "-c:v", "copy", output.path]
+        do {
+            try FFmpegSupport.runChecked(ffmpeg, arguments: arguments)
+            return output
+        } catch {
+            try? FileManager.default.removeItem(at: output)
+            var fallback = baseArguments(input: url)
+            fallback += ["-map", "0:v:0", "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", output.path]
+            try FFmpegSupport.runChecked(ffmpeg, arguments: fallback)
+            return output
+        }
+    }
+
+    public static func extractFrames(_ url: URL, count: Int) throws -> [URL] {
+        guard let ffmpeg = FFmpegSupport.ffmpeg() else {
+            throw ProcessingError.failed("FFmpeg is required to extract frames. Install it with: brew install ffmpeg")
+        }
+        let probe = try FFmpegSupport.probe(url)
+        let duration = max(probe.duration, 0.1)
+        let n = max(1, count)
+        var outputs: [URL] = []
+        for index in 0..<n {
+            try ProcessingCancellation.throwIfCancelled()
+            let time = n == 1 ? duration / 2 : duration * Double(index) / Double(n)
+            let output = OutputLocation.uniqueFile(for: url, ext: "png", suffix: "frame\(index + 1)")
+            let arguments = [
+                "-nostdin", "-y", "-hide_banner", "-loglevel", "error",
+                "-ss", String(format: "%.3f", time), "-i", url.path,
+                "-frames:v", "1", output.path,
+            ]
+            try FFmpegSupport.runChecked(ffmpeg, arguments: arguments)
+            outputs.append(output)
+        }
+        return outputs
+    }
+
+    public static func compressAudio(_ url: URL, settings: MediaConversionSettings) throws -> URL {
+        var compact = settings
+        if compact.audioBitrateKbps == 0 || compact.audioBitrateKbps > 96 {
+            compact.audioBitrateKbps = 96
+        }
+        let source = FileTypeDetector.specificFormat(of: url)
+        let target: FileFormat
+        switch source {
+        case .wav, .aiff, .caf, .flac:
+            target = .m4a
+        case .wma, .ogg, .opus:
+            target = .mp3
+        default:
+            target = source == .unknown ? .m4a : source
+        }
+        let converted = try convertAudio(url, to: target, settings: compact)
+        if converted.lastPathComponent.contains("compressed") { return converted }
+        let renamed = OutputLocation.uniqueFile(for: url, ext: fileExtension(for: target), suffix: "compressed")
+        if converted.path != renamed.path {
+            try? FileManager.default.moveItem(at: converted, to: renamed)
+            return FileManager.default.fileExists(atPath: renamed.path) ? renamed : converted
+        }
+        return converted
+    }
+
+    public static func trimAudio(_ url: URL, start: Double, end: Double, settings: MediaConversionSettings) throws -> URL {
+        guard let ffmpeg = FFmpegSupport.ffmpeg() else {
+            throw ProcessingError.failed("FFmpeg is required to trim audio. Install it with: brew install ffmpeg")
+        }
+        guard end > start else { throw ProcessingError.failed("Invalid trim range") }
+        let source = FileTypeDetector.specificFormat(of: url)
+        let target = FileFormatRegistry.category(source) == .audio ? source : .m4a
+        let output = OutputLocation.uniqueFile(for: url, ext: fileExtension(for: target), suffix: "trimmed")
+        var arguments = baseArguments(input: url)
+        arguments += ["-ss", String(format: "%.3f", start), "-to", String(format: "%.3f", end), "-vn"]
+        let codec = audioEncoder(for: target, requested: settings.audioCodec)
+        arguments += ["-c:a", codec]
+        if !(codec.hasPrefix("pcm") || codec == "flac") {
+            arguments += ["-b:a", "\(max(32, settings.audioBitrateKbps))k"]
+        }
+        arguments += [output.path]
+        try FFmpegSupport.runChecked(ffmpeg, arguments: arguments)
+        return output
+    }
+
+    public static func changeAudioSpeed(_ url: URL, multiplier: Double, settings: MediaConversionSettings) throws -> URL {
+        guard multiplier > 0 else { throw ProcessingError.failed("Invalid speed") }
+        guard let ffmpeg = FFmpegSupport.ffmpeg() else {
+            throw ProcessingError.failed("FFmpeg is required to change audio speed. Install it with: brew install ffmpeg")
+        }
+        let source = FileTypeDetector.specificFormat(of: url)
+        let target = FileFormatRegistry.category(source) == .audio ? source : .m4a
+        let output = OutputLocation.uniqueFile(for: url, ext: fileExtension(for: target), suffix: "\(formatSpeed(multiplier))x")
+        var arguments = baseArguments(input: url)
+        arguments += ["-vn", "-filter:a", atempoFilter(multiplier)]
+        let codec = audioEncoder(for: target, requested: settings.audioCodec)
+        arguments += ["-c:a", codec]
+        if !(codec.hasPrefix("pcm") || codec == "flac") {
+            arguments += ["-b:a", "\(max(32, settings.audioBitrateKbps))k"]
+        }
+        arguments += [output.path]
+        try FFmpegSupport.runChecked(ffmpeg, arguments: arguments)
+        return output
+    }
+
+    private static func atempoFilter(_ multiplier: Double) -> String {
+        var remaining = multiplier
+        var parts: [String] = []
+        while remaining > 2.0 + 1e-6 {
+            parts.append("atempo=2.0")
+            remaining /= 2.0
+        }
+        while remaining < 0.5 - 1e-6 {
+            parts.append("atempo=0.5")
+            remaining /= 0.5
+        }
+        parts.append(String(format: "atempo=%.4f", remaining))
+        return parts.joined(separator: ",")
+    }
+
+    private static func formatSpeed(_ multiplier: Double) -> String {
+        String(format: "%g", multiplier)
     }
 
     // MARK: - Helpers

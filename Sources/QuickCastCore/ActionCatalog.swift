@@ -58,6 +58,7 @@ public enum ActionCatalog {
         ActionSpec(.pdfSign, "Sign Document", symbol: "signature", scope: .file(.pdf)),
         ActionSpec(.pdfFillForm, "Fill Form", symbol: "checklist", scope: .file(.pdf)),
         ActionSpec(.pdfEncrypt, "Protect with Password", symbol: "lock", scope: .file(.pdf)),
+        ActionSpec(.pdfDecrypt, "Remove Password", symbol: "lock.open", scope: .file(.pdf)),
         ActionSpec(.pdfOCR, "OCR Scanned PDF", symbol: "text.viewfinder", scope: .file(.pdf)),
 
         // Video ring
@@ -68,6 +69,7 @@ public enum ActionCatalog {
         ActionSpec(.videoFrames, "Extract Frames", symbol: "square.grid.3x3", scope: .file(.video)),
 
         // Audio ring
+        ActionSpec(.audioCompress, "Compress", symbol: "arrow.down.right.and.arrow.up.left", scope: .file(.audio)),
         ActionSpec(.audioTrim, "Trim", symbol: "timeline.selection", scope: .file(.audio)),
         ActionSpec(.audioSpeed, "Speed", symbol: "speedometer", scope: .file(.audio)),
 
@@ -77,19 +79,8 @@ public enum ActionCatalog {
         ActionSpec(.cleanKeyboard, "Clean Keyboard", symbol: "keyboard", scope: .quickTools),
     ]
 
-    /// The curated default set of enabled actions (raw values).
-    public static let defaultEnabled: Set<String> = Set([
-        ActionKind.fileShelf.rawValue,
-        ActionKind.extractText.rawValue,
-        ActionKind.compressImage.rawValue, ActionKind.resizeImage.rawValue, ActionKind.cropImage.rawValue,
-        ActionKind.removeBackground.rawValue, ActionKind.readQR.rawValue,
-        ActionKind.pdfCompress.rawValue, ActionKind.pdfOCR.rawValue,
-        ActionKind.pdfSign.rawValue,
-        ActionKind.videoCompress.rawValue, ActionKind.videoTrim.rawValue,
-        ActionKind.videoFrames.rawValue,
-        ActionKind.audioTrim.rawValue, ActionKind.audioSpeed.rawValue,
-        ActionKind.keepAwake.rawValue, ActionKind.clipboardHistory.rawValue, ActionKind.cleanKeyboard.rawValue,
-    ])
+    /// Advertised actions that ship enabled. Users can still hide any of them in Settings.
+    public static let defaultEnabled: Set<String> = Set(all.map(\.kind.rawValue))
 
     /// Returns the specs that belong in a given file-type ring (or the generic file ring).
     public static func specs(for type: FileType) -> [ActionSpec] {
