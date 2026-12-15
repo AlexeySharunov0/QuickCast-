@@ -9,6 +9,10 @@ Files are processed **locally on your Mac**. No subscriptions, no accounts, no a
 and no uploads. Network access is used only to download open-source fonts or the local
 speech model when needed (both optional and configurable).
 
+**Prebuilt app:** download the latest ad-hoc-signed DMG from
+[GitHub Releases](https://github.com/AlexeySharunov0/QuickCast-/releases/latest), or follow
+the complete [step-by-step build and install guide](#install--build-from-zero) below.
+
 ## Interaction
 
 - **Contextual ring** — start dragging a file, then hold **⌥ Option**. The ring opens at
@@ -161,43 +165,277 @@ video bitrate, maximum resolution, audio codec (AAC/MP3/Opus/Vorbis/FLAC/PCM), a
 bitrate and sample rate. Conversions always transcode with FFmpeg (no container renaming);
 outputs are validated with ffprobe in the test suite.
 
-## Requirements & permissions
+## Requirements
 
-- macOS 14 or later, Apple Silicon.
-- **LibreOffice** (free) — required for layout-preserving Office document conversions
-  (`brew install --cask libreoffice`).
-- **FFmpeg** (free) — required for the full audio/video codec matrix, WebP output and GIF
-  creation (`brew install ffmpeg`).
-- **whisper.cpp** (free) — required for local audio/video transcription
-  (`brew install whisper-cpp`). The GGML base model is downloaded automatically on first
-  use (~148 MB).
-- **Pages, Numbers, Keynote** (optional) — required for modern iWork extraction. The first
-  use asks for macOS Automation permission; extraction opens a private temporary copy and
-  never modifies the original.
-- **7-Zip** and/or **unar** (free, optional) — for 7Z/RAR archive extraction
-  (`brew install sevenzip unar`).
-- **Accessibility** — required for Option-drag detection and keyboard navigation.
-- **Desktop / Documents / Downloads** — macOS asks when QuickCast processes files in
-  those folders (requested on first launch). Full Disk Access is optional and can be
-  granted manually.
-- **Automation** (optional) — only if you extract modern Pages/Numbers/Keynote documents.
-  QuickCast opens a private copy in the corresponding Apple app and exports it locally.
+### To build and run
 
-QuickCast requests no other permissions. Files are never uploaded; network access is used
-only for on-demand open-font source verification/downloads (Google Fonts and Fontsource) and
-the optional local speech model (Hugging Face). iWork exports, OCR, signing and font
-installation stay on this Mac.
+| Requirement | Details |
+| --- | --- |
+| **Mac** | **Apple Silicon** (M1 or newer). `Scripts/build.sh` compiles only `arm64`; Intel Macs are not supported. |
+| **macOS** | **14 Sonoma or later**. Use a macOS version supported by the Xcode version you install (current Xcode releases generally need the latest Sonoma/Sequoia release). |
+| **Swift toolchain** | **Swift 6.x / Xcode 16 or newer** (full Xcode, or matching Command Line Tools for Xcode 16+). `Package.swift` declares `swift-tools-version:6.0`. Check with `swift --version`. |
+| **Git** | To clone the repository (or download the ZIP from GitHub). Check with `git --version`. |
+| **Network** | For cloning, installing Homebrew packages/fonts, optional speech-model download, and optional font-source checks. The app works offline once its dependencies are installed. |
+| **Apple Developer account** | **Not required** for local builds. QuickCast is ad-hoc signed locally; it is not notarized. |
 
-## Build & install
+There are **no Swift package dependencies to fetch**; the build only needs the Swift
+toolchain and macOS SDK.
+
+### Optional runtime engines
+
+QuickCast builds and runs without these. If an engine is missing, the related actions are
+hidden or report a clear error; the rest of the app still works. Installing all of them
+enables every advertised feature.
+
+| Engine | Enables | Install (Homebrew, Apple Silicon) |
+| --- | --- | --- |
+| **LibreOffice** | Layout-preserving Office conversions (DOC/DOCX/RTF/ODT/HTML/XLS/XLSX/ODS/CSV/PPT/PPTX/ODP) and legacy DOC/XLS/PPT text extraction | `brew install --cask libreoffice` |
+| **FFmpeg / ffprobe** | Full audio/video codec matrix, GIF, WebP encoding, and WebP OCR fallback when ImageIO lacks a WebP codec | `brew install ffmpeg` |
+| **whisper.cpp** (`whisper-cli`) | Local audio/video transcription; the ~148 MB base model downloads on first use | `brew install whisper-cpp` |
+| **7-Zip and/or unar** | 7Z and RAR extraction | `brew install sevenzip unar` |
+| **qpdf** | Removing passwords from encrypted PDFs (PDFKit cannot remove them) | `brew install qpdf` |
+| **fontconfig** (`fc-cache`) | Refreshing the font cache after QuickCast installs an original font | `brew install fontconfig` |
+| **Pages, Numbers, Keynote** | Extracting modern iWork `.iwa` documents through a private local Apple-app export | Install from the Mac App Store; requires macOS Automation permission |
+
+Homebrew is not mandatory if you install these tools another way, but on Apple Silicon it is
+the simplest route. Its default prefix is `/opt/homebrew`.
+
+If **LibreOffice** or another GUI app is blocked by Gatekeeper after installation, launch it
+once manually and approve it before using it from QuickCast.
+
+## Install & build from zero
+
+Follow these steps in order. They assume a fresh Apple Silicon Mac with macOS 14+ and an
+internet connection.
+
+### 1. Install Xcode / Command Line Tools and Git
 
 ```bash
-./Scripts/build.sh        # build + assemble + ad-hoc sign QuickCast.app into ./build
-./Scripts/make-dmg.sh     # package into build/QuickCast.dmg
-swift test                # run the unit test suite
+xcode-select --install          # installs Command Line Tools (includes git)
+# If you use full Xcode from the App Store or developer.apple.com instead:
+# sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+# sudo xcodebuild -license accept
+
+swift --version                 # must show Swift 6.x
+git --version
 ```
 
-To install: move `build/QuickCast.app` to `/Applications`, launch once, and grant
-Accessibility when prompted. For code signing / notarization, see `docs/ROADMAP.md`.
+If `swift --version` shows Swift 5.x, install **Xcode 16 or newer** (or the matching newer
+Command Line Tools). Command Line Tools alone are enough when they provide Swift 6 and the
+macOS SDK; full Xcode is the least surprising option. No iOS SDK or Apple Developer
+membership is needed.
+
+### 2. Install Homebrew and the optional engines
+
+If Homebrew is not installed yet:
+
+```bash
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+eval "$(/opt/homebrew/bin/brew shellenv)"
+```
+
+Add the `eval ...` line to `~/.zprofile` if `brew` is not found in new terminals. Then:
+
+```bash
+brew install fontconfig ffmpeg whisper-cpp sevenzip unar qpdf
+brew install --cask libreoffice
+```
+
+Install **Pages**, **Numbers** and **Keynote** from the Mac App Store only if you need
+modern iWork Extract Text. The first iWork extraction will ask for Automation permission.
+
+All of these are optional for launching QuickCast. Related features are hidden or explain
+which engine is missing if you skip them.
+
+### 3. Clone the repository
+
+```bash
+git clone https://github.com/AlexeySharunov0/QuickCast-.git
+cd QuickCast-
+```
+
+The repository directory name ends with a hyphen (`QuickCast-`). If you downloaded a ZIP
+instead, extract it and open a Terminal in that folder. The helper scripts in `Scripts/`
+are executable in Git; if your copy lost that bit, run:
+
+```bash
+chmod +x Scripts/*.sh
+```
+
+### 4. Build the app
+
+```bash
+swift --version                 # Swift 6.x required
+./Scripts/build.sh
+```
+
+This runs a release build for `arm64`, creates `build/QuickCast.app`, copies
+`Resources/Info.plist`, and ad-hoc signs the bundle with `codesign --sign -`. The first
+build may take a few minutes. No Apple Developer identity is needed.
+
+Useful variants:
+
+```bash
+CONFIGURATION=debug ./Scripts/build.sh    # debug build
+./Scripts/make-dmg.sh                     # package build/QuickCast.app into build/QuickCast.dmg
+codesign --verify --deep --strict build/QuickCast.app   # sanity-check the bundle
+```
+
+### 5. Install and launch
+
+Recommended — install into `/Applications` and launch:
+
+```bash
+./Scripts/install.sh
+```
+
+`install.sh` does **not** rebuild; it installs the existing `build/QuickCast.app`, replaces
+any older `/Applications/QuickCast.app`, and opens it. (If `build/QuickCast.app` is missing,
+the script builds it first.) Alternatively, drag `build/QuickCast.app` to Applications in
+Finder, or test it in place with:
+
+```bash
+open build/QuickCast.app
+```
+
+`./Scripts/run.sh` rebuilds and opens the app from `build/` without copying it to
+Applications. QuickCast is a menu-bar utility, so look for its icon in the menu bar rather
+than the Dock.
+
+### 6. Grant macOS permissions
+
+On first launch:
+
+1. **Accessibility (required)** — QuickCast asks you to enable it. Open **System Settings →
+   Privacy & Security → Accessibility** and switch **QuickCast** on. This is required for
+   Option-drag detection and keyboard navigation. You can open the pane directly with:
+
+   ```bash
+   open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+   ```
+
+2. **Input Monitoring (optional, if keyboard features do not work)** — if Option-drag works
+   but the global hotkey, ←/→ navigation, or Clean Keyboard do not, open **System Settings →
+   Privacy & Security → Input Monitoring** and enable QuickCast, then relaunch the app.
+
+3. **Desktop, Documents, Downloads** — macOS asks when QuickCast processes files in those
+   folders. Approve the folders you use; you can manage this later in **Privacy & Security →
+   Files and Folders**.
+
+4. **Automation (optional)** — the first time you extract text from a modern Pages, Numbers
+   or Keynote document, macOS asks whether QuickCast may control that app. Allow it for each
+   app you use. QuickCast opens a private temporary copy and exports it locally. You can
+   change this later in **System Settings → Privacy & Security → Automation**.
+
+5. **Font installation** needs no admin permission: QuickCast installs explicitly requested
+   original fonts into `~/Library/Fonts`. Network access is needed to verify/download from
+   Google Fonts or Fontsource; proprietary fonts are never offered as downloads.
+
+**After rebuilding the app** (including after `git pull` + `./Scripts/build.sh`), the
+ad-hoc signature changes, so macOS may treat the existing Accessibility grant as stale.
+If QuickCast no longer sees Option-drag after a rebuild, run:
+
+```bash
+tccutil reset Accessibility com.alexeysharunov.quickcast
+open "/Applications/QuickCast.app"
+open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+```
+
+Then switch QuickCast back on. A first-time install normally does not need this reset.
+
+### 7. Verify the installation
+
+1. The QuickCast icon is in the menu bar. Open its menu to reach Settings.
+2. Hold **⌥ Option** while dragging a file; the contextual ring should appear under the
+   cursor. Releasing Option over a segment runs the action.
+3. Hold **⌥ Option + ⌘ Command** (or the configured global hotkey) with nothing selected to
+   open Quick Tools.
+4. Open **Settings → Conversion Engine** and **Settings → Transcription** to confirm which
+   optional tools QuickCast found. **Settings → Fonts** builds the local font catalog.
+5. Drag a PDF and check that **Sign Document** and **Extract Text** appear; drag a Word/Excel
+   file and check that **Extract Text** appears.
+
+Optional automated verification (from the repository root; takes several minutes):
+
+```bash
+swift test
+```
+
+The suite covers the core engines and reports skips when an optional engine/font/network
+fixture is unavailable. It does not change your installed app or documents.
+
+### 8. Update QuickCast later
+
+From a source checkout:
+
+```bash
+cd QuickCast-
+git pull --ff-only
+./Scripts/build.sh
+./Scripts/install.sh
+```
+
+If Accessibility stops working after the rebuild, use the reset steps in section 6. After
+updating Homebrew dependencies (optional): `brew upgrade ffmpeg whisper-cpp sevenzip unar qpdf fontconfig`
+and `brew upgrade --cask libreoffice`.
+
+### 9. Uninstall (optional)
+
+```bash
+pkill -f "/Applications/QuickCast.app/Contents/MacOS/QuickCast" 2>/dev/null || true
+rm -rf /Applications/QuickCast.app
+tccutil reset Accessibility com.alexeysharunov.quickcast 2>/dev/null || true
+# Optional — removes app data, signatures, font cache and remembered settings:
+rm -rf "$HOME/Library/Application Support/QuickCast"
+defaults delete com.alexeysharunov.quickcast 2>/dev/null || true
+```
+
+Installed fonts live in `~/Library/Fonts` and are intentionally **not** deleted by removing
+the app. If you installed original fonts through QuickCast, remove them first in **Settings →
+Fonts** (only QuickCast-tracked files are removed). To reset every permission prompt too, use
+`tccutil reset All com.alexeysharunov.quickcast` (optional).
+
+## Install from a GitHub Release (DMG)
+
+The latest ad-hoc-signed DMG is at
+[GitHub Releases](https://github.com/AlexeySharunov0/QuickCast-/releases/latest).
+
+1. Download `QuickCast-0.1.0.dmg`.
+2. Open the DMG and drag **QuickCast** to **Applications**.
+3. Eject the DMG and open QuickCast from Applications.
+4. Grant Accessibility as described in step 6.
+
+The release is **not notarized by Apple** because this is a free, ad-hoc-signed build. On
+first launch macOS may say it cannot verify the developer. If you trust the source, open
+**System Settings → Privacy & Security**, find the blocked QuickCast message, and click
+**Open Anyway**; then launch again. Alternatively remove the quarantine attribute from the
+installed copy:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/QuickCast.app
+open /Applications/QuickCast.app
+```
+
+Only do this for a build you trust. The app remains ad-hoc signed; this removes the
+download-quarantine flag, it does not turn it into a notarized app. For a signed/notarized
+distribution, a paid Apple Developer ID is required (out of scope for this free build).
+
+## Troubleshooting
+
+| Symptom | Fix |
+| --- | --- |
+| `swift: command not found` | Install Command Line Tools: `xcode-select --install`. For full Xcode: `sudo xcode-select -s /Applications/Xcode.app/Contents/Developer`. |
+| `swift-tools-version:6.0` / tools version error | Xcode/Command Line Tools are too old. Install Xcode 16 or newer (Swift 6.x); verify `swift --version`. |
+| Build fails with unsupported architecture / Intel Mac | QuickCast's build script targets **arm64 only**. Use an Apple Silicon Mac. |
+| Ring does not appear while dragging with Option | Accessibility is off or stale. Enable QuickCast in **Privacy & Security → Accessibility**; after a rebuild run `tccutil reset Accessibility com.alexeysharunov.quickcast`, relaunch, and re-enable. |
+| Global hotkey / keyboard navigation does not work | Enable QuickCast in **Privacy & Security → Input Monitoring**, then relaunch. |
+| An action is missing from the ring | The required optional engine is missing. Check **Settings → Conversion Engine / Transcription**, install it (see step 2), restart QuickCast. |
+| LibreOffice conversions do nothing | Confirm `/Applications/LibreOffice.app` starts manually, then restart QuickCast. Without LibreOffice those conversion targets are intentionally hidden. |
+| `Install Original Fonts` is disabled or locked | At least one missing font must have a verified Google Fonts/Fontsource original with an accepted OFL/Apache/UFL license and either cached files or an active network connection. Proprietary originals (Aptos, Calibri, …) are never downloadable; see the dialog's status/source/license lines. |
+| Modern Pages/Numbers/Keynote extraction fails | Install the corresponding Apple app and allow QuickCast in **Privacy & Security → Automation**. The app may open during export; the export times out after 90 seconds. |
+| macOS blocks the downloaded DMG/app | Ad-hoc builds are not notarized. Use **System Settings → Privacy & Security → Open Anyway**, or `xattr -dr com.apple.quarantine /Applications/QuickCast.app` only if you trust the build. |
+| `brew: command not found` | Run `eval "$(/opt/homebrew/bin/brew shellenv)"`, or add it to `~/.zprofile`. |
+| Whisper model download fails | Check network access; the model is downloaded on first transcription from Hugging Face. Retry from a stable connection. |
 
 ## Layout
 
