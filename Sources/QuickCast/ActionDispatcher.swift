@@ -29,6 +29,7 @@ final class ActionDispatcher {
                 FileShelf.shared.toggleWindow()
                 toast.show("Added \(files.count) item\(files.count == 1 ? "" : "s") to Shelf")
             case .airdrop: airdrop(files)
+            case .undoFile: try await undoFileOperation()
 
             // MARK: Image
             case .convertToJPEG: try await convertImages(files, to: .jpeg)
@@ -161,6 +162,9 @@ final class ActionDispatcher {
     private func moveFiles(_ files: [URL]) async throws {
         guard let dir = Prompts.chooseDirectory() else { return }
         let outputs = try await runOffloaded { try FileOperationsService.move(files, toDirectory: dir) }
+        for (source, destination) in zip(files, outputs) {
+            FileUndoManager.shared.push(source: source, destination: destination)
+        }
         revealAndToast(outputs, message: "Moved")
     }
 
@@ -174,6 +178,7 @@ final class ActionDispatcher {
         guard let file = files.first else { return }
         guard let name = Prompts.askText("Rename", question: "New name:", defaultValue: file.lastPathComponent) else { return }
         let output = try await runOffloaded { try FileOperationsService.rename(file, to: name) }
+        FileUndoManager.shared.push(source: file, destination: output)
         revealAndToast([output], message: "Renamed")
     }
 
@@ -183,6 +188,9 @@ final class ActionDispatcher {
         let preview = plan.map { "\($0.key.lastPathComponent) → \($0.value.deletingLastPathComponent().lastPathComponent)/" }.joined(separator: "\n")
         guard Prompts.confirm("Organize Files", question: "This will move \(files.count) files into type folders:\n\n\(preview)") else { return }
         let outputs = try await runOffloaded { try FileOperationsService.organize(files, into: dir, by: .type) }
+        for (source, destination) in zip(files, outputs) {
+            FileUndoManager.shared.push(source: source, destination: destination)
+        }
         revealAndToast(outputs, message: "Organized")
     }
 
@@ -192,6 +200,18 @@ final class ActionDispatcher {
             return
         }
         service.perform(withItems: files.map { $0 as NSURL })
+    }
+
+    private func undoFileOperation() async throws {
+        guard let record = FileUndoManager.shared.pop() else {
+            toast.show("Nothing to undo")
+            return
+        }
+        let outputs = try await runOffloaded {
+            try FileManager.default.moveItem(at: record.destination, to: record.source)
+            return [record.source]
+        }
+        revealAndToast(outputs, message: "Undone")
     }
 
     // MARK: - Image actions

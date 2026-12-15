@@ -47,7 +47,7 @@ five visual styles, settings, seed actions, tests, and headless preview renderin
 - **Mission Control** is triggered by simulating F3 (requires Accessibility) as there is
   no public launch API.
 - **PDF compress** re-rasterizes pages (most effective for image-heavy PDFs).
-- **File undo** and per-action custom shortcuts are not yet implemented; the global Quick
-  Tools shortcut is configurable.
+- Per-action custom shortcuts are not yet implemented; the global Quick Tools shortcut
+  is configurable.
 - The synchronous AVFoundation APIs are deprecated on macOS 13+; they still function and
   a migration to the async `load` API is planned.

@@ -22,7 +22,7 @@ public enum ActionKind: String, Codable, CaseIterable, Sendable {
     case copyPath, revealInFinder, openFile, showInfo
     case fileMove, fileCopy, fileRename, fileDuplicate
     case fileZip, fileUnzip, fileOrganize
-    case fileShelf, airdrop
+    case fileShelf, airdrop, undoFile
 
     // Image
     case convertToJPEG, convertToPNG, convertToHEIC, convertToWebP

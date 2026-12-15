@@ -44,6 +44,7 @@ public enum ActionCatalog {
         ActionSpec(.fileOrganize, "Organize by Type", symbol: "folder.badge.gearshape", scope: .genericFile),
         ActionSpec(.fileShelf, "Add to Shelf", symbol: "tray", scope: .genericFile),
         ActionSpec(.airdrop, "AirDrop", symbol: "airplane.circle", scope: .genericFile),
+        ActionSpec(.undoFile, "Undo Move", symbol: "arrow.uturn.backward", scope: .genericFile),
 
         // Image ring
         ActionSpec(.convertToJPEG, "Convert to JPEG", symbol: "photo", scope: .file(.image)),
@@ -122,6 +123,7 @@ public enum ActionCatalog {
         ActionKind.openFile.rawValue, ActionKind.showInfo.rawValue,
         ActionKind.fileZip.rawValue, ActionKind.fileDuplicate.rawValue,
         ActionKind.fileRename.rawValue, ActionKind.fileMove.rawValue, ActionKind.airdrop.rawValue,
+        ActionKind.undoFile.rawValue,
         ActionKind.convertToJPEG.rawValue, ActionKind.convertToPNG.rawValue, ActionKind.convertToHEIC.rawValue,
         ActionKind.compressImage.rawValue, ActionKind.resizeImage.rawValue, ActionKind.cropImage.rawValue,
         ActionKind.removeBackground.rawValue, ActionKind.readQR.rawValue,
