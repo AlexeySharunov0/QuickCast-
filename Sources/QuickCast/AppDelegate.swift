@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import QuickCastCore
 
 @MainActor
@@ -12,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var permissionTimer: Timer?
     private var toastController: ToastController?
     private var monitorStarted = false
+    private var cancellables = Set<AnyCancellable>()
 
     private static let welcomedKey = "quickcast.welcomed"
 
@@ -34,14 +36,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onOpenWelcome: { [weak self] in self?.openWelcome() },
             onOpenAccessibility: { [weak self] in self?.checkAccessibility() }
         )
-        let monitor = GlobalInputMonitor { [weak overlay] state in
-            overlay?.handle(input: state)
-        }
+        let monitor = GlobalInputMonitor(
+            onStateChange: { [weak overlay] state in
+                overlay?.handle(input: state)
+            },
+            onKeyDown: { [weak overlay] code in
+                overlay?.handleKey(code: code)
+            }
+        )
         self.inputMonitor = monitor
         startMonitorIfPermitted(announce: false)
         startPermissionWatcher()
         PermissionManager.ensureAccessibilityIfNeeded()
         ClipboardController.shared.start()
+        registerGlobalHotKey()
 
         if !UserDefaults.standard.bool(forKey: Self.welcomedKey) {
             UserDefaults.standard.set(true, forKey: Self.welcomedKey)
@@ -102,6 +110,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func notify(_ text: String) {
         if toastController == nil { toastController = ToastController() }
         toastController?.show(text)
+    }
+
+    private func registerGlobalHotKey() {
+        SettingsStore.shared.$hotKey
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] preset in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    HotKeyManager.shared.register(preset: preset) { [weak self] in
+                        self?.overlay?.showQuickTools(at: NSEvent.mouseLocation)
+                    }
+                }
+            }
+            .store(in: &cancellables)
     }
 
     private func applyAppearance(_ theme: AppTheme) {

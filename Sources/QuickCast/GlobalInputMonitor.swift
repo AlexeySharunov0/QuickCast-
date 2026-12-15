@@ -19,9 +19,14 @@ final class GlobalInputMonitor {
     private var runLoopSource: CFRunLoopSource?
 
     private let onStateChange: @MainActor (State) -> Void
+    private let onKeyDown: @MainActor (UInt16) -> Void
 
-    init(onStateChange: @escaping @MainActor (State) -> Void) {
+    init(
+        onStateChange: @escaping @MainActor (State) -> Void,
+        onKeyDown: @escaping @MainActor (UInt16) -> Void = { _ in }
+    ) {
         self.onStateChange = onStateChange
+        self.onKeyDown = onKeyDown
     }
 
     /// Installs the event tap if Accessibility is granted. Safe to call repeatedly.
@@ -39,6 +44,7 @@ final class GlobalInputMonitor {
             (1 << CGEventType.leftMouseUp.rawValue) |
             (1 << CGEventType.mouseMoved.rawValue) |
             (1 << CGEventType.leftMouseDragged.rawValue) |
+            (1 << CGEventType.keyDown.rawValue) |
             (1 << CGEventType.tapDisabledByTimeout.rawValue) |
             (1 << CGEventType.tapDisabledByUserInput.rawValue)
 
@@ -103,6 +109,12 @@ final class GlobalInputMonitor {
             next.mouseDown = true
         case .leftMouseUp:
             next.mouseDown = false
+        case .keyDown:
+            let keyCode = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
+            DispatchQueue.main.async { [onKeyDown] in
+                MainActor.assumeIsolated { onKeyDown(keyCode) }
+            }
+            return
         case .mouseMoved, .leftMouseDragged:
             break
         default:

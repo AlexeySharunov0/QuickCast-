@@ -33,3 +33,17 @@ public enum RingVisualStyle: String, Codable, CaseIterable, Sendable {
         }
     }
 }
+
+/// Key used for the configurable global Quick Tools shortcut (always ⌥ + ⌘).
+public enum HotKeyPreset: String, Codable, CaseIterable, Sendable {
+    case slash, k, space, off
+
+    public var displayName: String {
+        switch self {
+        case .slash: return "⌥⌘ /"
+        case .k: return "⌥⌘ K"
+        case .space: return "⌥⌘ Space"
+        case .off: return "Off"
+        }
+    }
+}

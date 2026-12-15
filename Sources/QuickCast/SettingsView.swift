@@ -8,57 +8,98 @@ struct SettingsView: View {
     @State private var launchError: String?
 
     var body: some View {
-        Form {
-            Section("Appearance") {
-                Picker("Theme", selection: $settings.theme) {
-                    ForEach(AppTheme.allCases, id: \.self) { theme in
-                        Text(theme.displayName).tag(theme)
+        ScrollView {
+            Form {
+                Section("Appearance") {
+                    Picker("Theme", selection: $settings.theme) {
+                        ForEach(AppTheme.allCases, id: \.self) { theme in
+                            Text(theme.displayName).tag(theme)
+                        }
+                    }
+                    .onChange(of: settings.theme) { _, theme in
+                        apply(theme)
+                    }
+
+                    Picker("Ring style", selection: $settings.ringStyle) {
+                        ForEach(RingVisualStyle.allCases, id: \.self) { style in
+                            Text(style.displayName).tag(style)
+                        }
+                    }
+
+                    ColorPicker("Accent color", selection: accentBinding, supportsOpacity: false)
+                }
+
+                Section("Behavior") {
+                    Toggle("Reveal converted files in Finder", isOn: $settings.revealOnConvert)
+                    Toggle("Launch at login", isOn: launchAtLoginBinding)
+                    Picker("Global Quick Tools shortcut", selection: $settings.hotKey) {
+                        ForEach(HotKeyPreset.allCases, id: \.self) { preset in
+                            Text(preset.displayName).tag(preset)
+                        }
+                    }
+                    if let launchError {
+                        Text(launchError)
+                            .font(.caption)
+                            .foregroundStyle(.orange)
                     }
                 }
-                .onChange(of: settings.theme) { _, theme in
-                    apply(theme)
-                }
 
-                Picker("Ring style", selection: $settings.ringStyle) {
-                    ForEach(RingVisualStyle.allCases, id: \.self) { style in
-                        Text(style.displayName).tag(style)
+                Section("Ring Actions") {
+                    ForEach(actionGroups, id: \.name) { group in
+                        DisclosureGroup(group.name) {
+                            ForEach(group.specs) { spec in
+                                Toggle(spec.title, isOn: binding(for: spec.kind))
+                            }
+                        }
                     }
-                }
-
-                ColorPicker("Accent color", selection: accentBinding, supportsOpacity: false)
-            }
-
-            Section("Behavior") {
-                Toggle("Reveal converted files in Finder", isOn: $settings.revealOnConvert)
-                Toggle("Launch at login", isOn: launchAtLoginBinding)
-                if let launchError {
-                    Text(launchError)
+                    Text("Disabled actions are hidden from their ring.")
                         .font(.caption)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(.secondary)
                 }
-            }
 
-            Section("Permissions") {
-                HStack {
-                    Text("Accessibility (Option-drag detection)")
-                    Spacer()
-                    Text(PermissionManager.isTrusted ? "Granted" : "Required")
-                        .foregroundStyle(PermissionManager.isTrusted ? Color.green : Color.orange)
+                Section("Permissions") {
+                    HStack {
+                        Text("Accessibility (Option-drag detection)")
+                        Spacer()
+                        Text(PermissionManager.isTrusted ? "Granted" : "Required")
+                            .foregroundStyle(PermissionManager.isTrusted ? Color.green : Color.orange)
+                    }
+                    Button("Open Accessibility Settings") {
+                        PermissionManager.openAccessibilitySettings()
+                    }
                 }
-                Button("Open Accessibility Settings") {
-                    PermissionManager.openAccessibilitySettings()
-                }
-            }
 
-            Section("About") {
-                LabeledContent("Version", value: "0.1.0")
-                Text("All processing happens locally on your Mac. Nothing is ever uploaded.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Section("About") {
+                    LabeledContent("Version", value: "0.2.0")
+                    Text("All processing happens locally on your Mac. Nothing is ever uploaded.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
+            .formStyle(.grouped)
         }
-        .formStyle(.grouped)
-        .frame(width: 460, height: 540)
+        .frame(width: 470, height: 620)
+    }
+
+    // MARK: - Ring action groups
+
+    private var actionGroups: [(name: String, specs: [ActionSpec])] {
+        [
+            ("All files", ActionCatalog.all.filter { $0.scope == .everyFile }),
+            ("File ring", ActionCatalog.all.filter { $0.scope == .genericFile }),
+            ("Image ring", ActionCatalog.all.filter { $0.scope == .file(.image) }),
+            ("PDF ring", ActionCatalog.all.filter { $0.scope == .file(.pdf) }),
+            ("Video ring", ActionCatalog.all.filter { $0.scope == .file(.video) }),
+            ("Audio ring", ActionCatalog.all.filter { $0.scope == .file(.audio) }),
+            ("Quick Tools", ActionCatalog.quickToolsSpecs),
+        ]
+    }
+
+    private func binding(for kind: ActionKind) -> Binding<Bool> {
+        Binding(
+            get: { settings.isEnabled(kind) },
+            set: { enabled in settings.setEnabled(kind, enabled) }
+        )
     }
 
     // MARK: - Bindings

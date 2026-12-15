@@ -45,6 +45,8 @@ final class ActionDispatcher {
             case .readQR: await readQR(files)
             case .makeCollage: try await makeCollage(files)
             case .imageMetadata: showImageMetadata(files)
+            case .redactImage: try await redactImage(files)
+            case .annotateImage: try await annotateImage(files)
 
             // MARK: PDF
             case .pdfMerge: try await processFiles(files, message: "Merged") { try [PDFProcessingService.merge($0)] }
@@ -133,12 +135,16 @@ final class ActionDispatcher {
 
     private func processVideos(_ files: [URL], message: String, op: @escaping (URL) throws -> URL) async throws {
         guard !files.isEmpty else { return }
+        toast.showProgress("Processing video…")
+        defer { toast.hideProgress() }
         let outputs = try await runOffloaded { try files.map { try op($0) } }
         revealAndToast(outputs, message: message)
     }
 
     private func processAudio(_ files: [URL], message: String, op: @escaping (URL) throws -> URL) async throws {
         guard !files.isEmpty else { return }
+        toast.showProgress("Processing audio…")
+        defer { toast.hideProgress() }
         let outputs = try await runOffloaded { try files.map { try op($0) } }
         revealAndToast(outputs, message: message)
     }
@@ -257,6 +263,33 @@ final class ActionDispatcher {
         let metadata = ImageProcessingService.metadata(file)
         let text = metadata.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }.joined(separator: "\n")
         Prompts.showMessage("Image Info", text: text.isEmpty ? "No metadata available." : text)
+    }
+
+    private func redactImage(_ files: [URL]) async throws {
+        guard let file = files.first else { return }
+        guard let text = Prompts.askText("Redact", question: "Rectangle as x,y,width,height in percent (e.g. 10,10,30,20):") else { return }
+        guard let rect = Self.parseRect(text) else { toast.show("Invalid rectangle"); return }
+        let outputs = try await runOffloaded { try [ImageProcessingService.redact(file, rects: [rect])] }
+        revealAndToast(outputs, message: "Redacted")
+    }
+
+    private func annotateImage(_ files: [URL]) async throws {
+        guard let file = files.first else { return }
+        guard let text = Prompts.askText("Annotate", question: "Text to draw:") else { return }
+        guard let rectText = Prompts.askText("Annotate", question: "Text position x,y,width,height in percent:", defaultValue: "10,10,40,15") else { return }
+        guard let rect = Self.parseRect(rectText) else { toast.show("Invalid position"); return }
+        let annotation = ImageProcessingService.Annotation(
+            kind: .text, rect: rect, text: text, hexColor: SettingsStore.shared.accentColorHex
+        )
+        let outputs = try await runOffloaded { try [ImageProcessingService.annotate(file, items: [annotation])] }
+        revealAndToast(outputs, message: "Annotated")
+    }
+
+    private static func parseRect(_ text: String) -> CGRect? {
+        let parts = text.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+        guard parts.count == 4 else { return nil }
+        let values = parts.map { CGFloat($0) / 100.0 }
+        return CGRect(x: values[0], y: values[1], width: values[2], height: values[3])
     }
 
     // MARK: - PDF actions

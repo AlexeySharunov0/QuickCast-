@@ -132,6 +132,10 @@ struct RadialMenuView: View {
             iconNode(item: item, isHovered: isHovered)
                 .position(iconPosition)
                 .animation(.spring(response: 0.2, dampingFraction: 0.75), value: isHovered)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(item.title)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAddTraits(isHovered ? .isSelected : [])
         }
     }
 

@@ -28,7 +28,7 @@ public enum ActionKind: String, Codable, CaseIterable, Sendable {
     case convertToJPEG, convertToPNG, convertToHEIC, convertToWebP
     case compressImage, resizeImage, cropImage
     case removeBackground, replaceBackground, addShadow
-    case blurFaces, readQR, makeCollage, imageMetadata
+    case blurFaces, readQR, makeCollage, imageMetadata, redactImage, annotateImage
 
     // PDF
     case pdfMerge, pdfSplit, pdfReorder, pdfDeletePages, pdfRotate

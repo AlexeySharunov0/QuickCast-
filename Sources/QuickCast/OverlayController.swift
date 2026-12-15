@@ -80,6 +80,30 @@ final class OverlayController {
         present(ring: RingCatalog.quickTools, files: [], at: cursor)
     }
 
+    /// Handles arrow-key navigation and Enter/Escape while the ring is open.
+    func handleKey(code: UInt16) {
+        guard state.isPresented, let ring = state.ring else { return }
+        switch code {
+        case 123, 125: // left, down → previous
+            moveSelection(by: -1)
+        case 124, 126: // right, up → next
+            moveSelection(by: 1)
+        case 36, 76, 49: // return, keypad enter, space → commit
+            if let index = state.hoveredIndex { commit(index: index) }
+        case 53: // escape → dismiss
+            dismiss()
+        default:
+            break
+        }
+    }
+
+    private func moveSelection(by delta: Int) {
+        guard let ring = state.ring, !ring.items.isEmpty else { return }
+        let count = ring.items.count
+        let current = state.hoveredIndex ?? 0
+        state.hoveredIndex = (current + delta + count) % count
+    }
+
     private func present(ring: RingDefinition, files: [URL], at cursor: CGPoint) {
         state.ring = ring
         state.files = files
