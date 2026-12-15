@@ -1,76 +1,53 @@
-# QuickCast — Roadmap
+# QuickCast — Roadmap & completion status
 
-The application is developed in phases. Only actions with a real, implemented handler
-appear in the rings — nothing is shipped as a fake button.
+## Phase 1 — Foundation ✅
+Menu-bar app, global input monitoring, radial overlay at the cursor, contextual rings,
+five visual styles, settings, seed actions, tests, and headless preview rendering.
 
-## Phase 1 — Foundation ✅ (delivered)
+## Phase 2 — Image, PDF & file tools ✅ (implemented)
+- **Image**: HEIC/PNG/JPEG/WebP conversion, compression (quality), aspect-preserving
+  resize, interactive crop, batch, QR extraction, EXIF/GPS metadata, Vision face blur,
+  redaction, Vision subject-mask background removal/replacement, shadows, collages, and
+  CoreGraphics annotations.
+- **PDF**: merge, split, reorder, delete pages, rotate, compress, page numbers, image
+  signature, form-field filling, password encryption, PDF↔image conversion, text
+  extraction, and Vision OCR.
+- **Files**: move, copy, rename, duplicate, ZIP create/extract, organize by type with
+  preview, file info, AirDrop, and the File Shelf.
 
-- [x] Native macOS menu-bar application (accessory, no Dock icon).
-- [x] Global input monitoring (Option-drag detection + Option+Command Quick Tools).
-- [x] Radial overlay appearing at the cursor, with hover highlight and animation.
-- [x] Contextual rings per file type.
-- [x] Five visual styles, dark/light theme, accent color.
-- [x] Settings window.
-- [x] Real seed actions: file ops (copy path / reveal / open / info), image
-      convert-to-PNG/JPEG, Quick Tools (Keep Awake, Color Picker, Dark/Light, Lock,
-      Screenshot).
-- [x] Unit tests and a headless preview-render command for visual QA.
+## Phase 3 — Video & audio tools ✅ (implemented)
+- **Video**: convert MP4/MOV, compress, resolution presets, trim, split, merge, speed,
+  extract/remove audio, frame extraction, and GIF generation.
+- **Audio**: M4A/WAV/AIFF/CAF conversion, compress, trim, split, merge, speed, and
+  extraction from video.
 
-## Phase 2 — Image, PDF & file tools
+## Phase 4 — Clipboard, floating files, Quick Tools & advanced ✅ (implemented)
+- Searchable clipboard history with favorites.
+- Floating File Shelf.
+- Emoji picker, color picker, screenshot, Keep Awake, dark/light, lock, mute, Mission
+  Control, Focus, Clean Keyboard.
+- Configurable ring actions (Settings → Ring Actions).
+- Configurable global Quick Tools hotkey (Carbon).
+- Keyboard navigation, accessibility labels, progress HUD, persistent settings,
+  launch-at-login, and multi-monitor positioning (global cursor coordinates).
 
-### Image ring
-- [ ] Convert HEIC/WebP/… (full format matrix)
-- [ ] Compress (with size preview)
-- [ ] Resize
-- [ ] Crop
-- [ ] Remove background (Vision subject-lifting)
-- [ ] Add background/shadow
-- [ ] Annotate & redact
-- [ ] Blur faces (Vision face detection)
-- [ ] Extract QR codes (CIDetector)
-- [ ] Collage
-- [ ] Batch conversion
+## Phase 5 — Polish & distribution ✅ (partial)
+- DMG packaging script (`Scripts/make-dmg.sh`).
+- Ad-hoc code signing on build.
+- **Remaining for a signed release**: a Developer ID identity for notarization (personal
+  Apple Developer membership required — out of scope for a free, unsigned build).
 
-### PDF ring
-- [ ] Merge, split, reorder, rotate, delete pages (PDFKit)
-- [ ] Compress
-- [ ] Page numbers
-- [ ] Sign, fill forms
-- [ ] Add/remove passwords (where supported)
-- [ ] Convert to images / images+docs to PDF
-- [ ] Extract text, OCR scanned PDFs (Vision)
+## Known limitations
 
-### File ring
-- [ ] Move, copy, rename, duplicate
-- [ ] ZIP archives
-- [ ] Organize by file type (with preview)
-- [ ] Undo file operations
-- [ ] AirDrop integration
-- [ ] File Shelf
-
-## Phase 3 — Video & audio tools
-
-- [ ] Compress / convert (AVFoundation)
-- [ ] Trim, split, merge, speed
-- [ ] Extract audio / remove audio / extract frames / video→GIF
-- [ ] Output resolution selection
-- [ ] Batch conversion
-
-- [ ] Audio convert (WAV/M4A/AIFF/FLAC), compress, trim, split, merge, speed
-- [ ] Extract audio from video
-
-## Phase 4 — Clipboard, floating files & Quick Tools
-
-- [ ] Clipboard manager with searchable history and favorites
-- [ ] Floating files (stay above other windows)
-- [ ] Quick Tools expansion: emoji picker, Mission Control, Focus, Clean Keyboard
-- [ ] Customizable keyboard shortcuts
-- [ ] Configurable ring actions
-
-## Phase 5 — Polish & distribution
-
-- [ ] Performance optimization and a strict-concurrency audit
-- [ ] App icon
-- [ ] DMG installer
-- [ ] Launch at login hardening (SMAppService in the signed bundle)
-- [ ] Code signing / notarization instructions
+- **PDF password removal** uses the free `qpdf` CLI when installed; PDFKit cannot remove
+  passwords. Adding a password works without dependencies.
+- **Focus mode** opens Focus settings rather than toggling, because macOS exposes no
+  public API to toggle a Focus mode directly.
+- **FLAC output** is not supported by AVFoundation; WAV/AIFF/M4A/CAF are offered instead.
+- **Mission Control** is triggered by simulating F3 (requires Accessibility) as there is
+  no public launch API.
+- **PDF compress** re-rasterizes pages (most effective for image-heavy PDFs).
+- **File undo** and per-action custom shortcuts are not yet implemented; the global Quick
+  Tools shortcut is configurable.
+- The synchronous AVFoundation APIs are deprecated on macOS 13+; they still function and
+  a migration to the async `load` API is planned.

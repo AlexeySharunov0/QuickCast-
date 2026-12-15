@@ -2,102 +2,64 @@
 
 A free, native macOS radial-menu utility — a Luma Ring alternative. Drag a file, hold
 **⌥ Option**, and the right tools appear in a polished ring under your cursor. Press
-**⌥ Option + ⌘ Command** with nothing selected for the global Quick Tools ring.
+**⌥ Option + ⌘ Command** (or the configurable global hotkey) with nothing selected for
+the Quick Tools ring.
 
-Everything runs **locally on your Mac**. There are no subscriptions, no accounts, no
-analytics, no cloud processing, and no uploads.
+Everything runs **locally on your Mac**. No subscriptions, no accounts, no analytics,
+no cloud processing, no uploads.
 
-## Current status — Phase 1
-
-Phase 1 delivers a working, build-tested foundation:
-
-- **Menu-bar app** (no Dock icon) with a status-item menu.
-- **Global input monitoring** that detects *Option while dragging* and
-  *Option + Command*.
-- **Radial overlay** that appears exactly at the cursor, with a hover highlight, smooth
-  entrance animation, and five visual styles (Classic Wheel, Glass, Liquid, Minimal
-  Monochrome, Rounded Tiles).
-- **Contextual rings** per file type (image / PDF / video / audio / document / archive).
-- **Settings window** — theme, accent color, ring style, launch at login, and
-  permission status.
-- **Real, working actions** (see below). Unimplemented tools are *not* shown as fake
-  buttons; they are added to the rings as they land in later phases.
-
-### Implemented actions
-
-| Ring | Actions |
-| --- | --- |
-| Files (any) | Copy Path, Show in Finder, Open, Get Info |
-| Image | Convert to PNG, Convert to JPEG (+ file actions) |
-| Quick Tools | Keep Awake, Color Picker, Dark/Light toggle, Lock Screen, Screenshot |
-
-### Interaction model
+## Interaction
 
 - **Contextual ring** — start dragging a file, then hold **⌥ Option**. The ring opens at
   the cursor. Move the mouse over a segment to highlight it, then **release Option** to
-  run the highlighted action. Release Option with nothing highlighted (or finish the
-  drag) to dismiss. The drag itself is never disturbed — the ring is a mouse-transparent
-  HUD.
-- **Quick Tools ring** — hold **⌥ Option + ⌘ Command**. Highlight a tool and release the
-  modifiers to run it.
+  run the highlighted action (or use **←/→** to move and **Return** to confirm). Release
+  Option with nothing highlighted to dismiss. The ring never disturbs the drag.
+- **Quick Tools ring** — hold **⌥ Option + ⌘ Command**, or the configurable global
+  hotkey (⌥⌘/ by default).
 
-## Requirements
+## Feature summary
 
-- macOS 14 or later
-- Apple Silicon (the build targets `arm64`)
+| Ring | Actions |
+| --- | --- |
+| **Image** | Convert HEIC/PNG/JPEG/WebP · Compress (quality) · Resize (aspect) · Crop · Remove/replace background (Vision) · Add shadow · Blur faces · Redact · Annotate · Read QR · Collage · Image info · batch |
+| **PDF** | Merge · Split · Reorder · Delete pages · Rotate · Compress · Page numbers · Sign (image) · Fill forms · Protect with password · PDF↔images · Extract text · OCR (Vision) |
+| **Video** | Convert MP4/MOV · Compress · Resolution · Trim · Split · Merge · Speed · Extract/remove audio · Extract frames · Video→GIF |
+| **Audio** | Convert M4A/WAV/AIFF/CAF · Compress · Trim · Split · Merge · Speed · Extract from video |
+| **Files** | Move · Copy · Rename · Duplicate · ZIP/create · Extract ZIP · Organize by type (with preview) · Copy path · Get info · AirDrop · File Shelf |
+| **Quick Tools** | Clipboard history (search + favorites) · Emoji picker · Color picker (HEX/RGB) · Screenshot · Keep Awake · Dark/Light · Lock · Mute · Mission Control · Focus · Clean Keyboard |
 
-## Permissions
+All actions are configurable from **Settings → Ring Actions**.
 
-- **Accessibility** — required to watch the Option key while a drag is in progress and to
-  read the dragged file paths. On first launch QuickCast offers to open the relevant
-  System Settings pane. Without it, the menu-bar "Open Quick Tools" item still works.
-- **Screen Recording** — prompted by macOS only if you use the Screenshot tool.
-- **Automation (System Events)** — prompted only if you use the Dark/Light toggle or
-  Lock Screen tools.
+## Requirements & permissions
+
+- macOS 14 or later, Apple Silicon.
+- **Accessibility** — required for Option-drag detection and keyboard navigation.
+- **Screen Recording** — only if you use the Screenshot tool.
+- **Automation (System Events)** — only for Dark/Light, Lock, Mute, and Mission Control.
 
 QuickCast uses no other permissions and never touches the network.
 
-## Build
+## Build & install
 
 ```bash
-# Build, assemble and ad-hoc sign QuickCast.app into ./build
-./Scripts/build.sh
-
-# Build and launch
-./Scripts/run.sh
-
-# Run the unit tests
-swift test
+./Scripts/build.sh        # build + assemble + ad-hoc sign QuickCast.app into ./build
+./Scripts/make-dmg.sh     # package into build/QuickCast.dmg
+swift test                # run the unit test suite
 ```
 
-The project is a Swift Package Manager workspace (no Xcode project file required). The
-Swift 6.0 compiler is used; the language mode is pinned to Swift 5 for the
-C-interop-heavy AppKit code, with a concurrency audit planned for Phase 5.
-
-## Install locally
-
-1. `./Scripts/build.sh`
-2. Move `build/QuickCast.app` to `/Applications`.
-3. Launch it once and grant Accessibility access when prompted.
-
-For code signing / notarization and a DMG installer, see
-[`docs/ROADMAP.md`](docs/ROADMAP.md) (Phase 5).
-
-## Privacy
-
-- All file processing is local.
-- Originals are never overwritten; converted files are saved as new copies next to the
-  original.
-- No analytics, no tracking, no network calls.
+To install: move `build/QuickCast.app` to `/Applications`, launch once, and grant
+Accessibility when prompted. For code signing / notarization, see `docs/ROADMAP.md`.
 
 ## Layout
 
-- `Sources/QuickCastCore` — pure logic (file-type detection, ring model/geometry,
-  settings, image conversion, file metadata). Unit-tested.
-- `Sources/QuickCast` — the AppKit/SwiftUI app shell.
+- `Sources/QuickCastCore` — pure processing engines (image, PDF, video, audio, files),
+  the action catalog, ring geometry, and settings. Unit-tested.
+- `Sources/QuickCast` — the AppKit/SwiftUI app shell (overlay, input monitor, settings,
+  clipboard, file shelf, quick tools).
 - `Tests/QuickCastTests` — XCTest suite.
 - `docs/` — [architecture](docs/ARCHITECTURE.md) and [roadmap](docs/ROADMAP.md).
 
-## License
+## Privacy
 
-Private project. See the commit history for authorship details.
+All processing is local and non-destructive: outputs are written as new files next to
+the source, and originals are never overwritten.

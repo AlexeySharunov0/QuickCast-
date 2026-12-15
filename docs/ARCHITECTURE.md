@@ -3,88 +3,86 @@
 ## Overview
 
 QuickCast is a menu-bar (accessory) macOS application written in Swift, using AppKit for
-window management and low-level system integration and SwiftUI for the overlay and
-settings UI. It is packaged as a Swift Package Manager workspace and assembled into a
-real, ad-hoc-signed `.app` bundle by `Scripts/build.sh`.
+window management and system integration and SwiftUI for the overlay and settings UI. It
+is a Swift Package Manager workspace assembled into an ad-hoc-signed `.app` bundle by
+`Scripts/build.sh` and packaged as a DMG by `Scripts/make-dmg.sh`.
 
 ## Targets
 
 ```
 QuickCast (SwiftPM package)
-├── QuickCastCore   (library)      pure, UI-free logic — unit tested
+├── QuickCastCore   (library)      pure processing + logic — unit tested
 ├── QuickCast       (executable)   AppKit/SwiftUI application shell
-└── QuickCastTests  (test)         XCTest suite for QuickCastCore
+└── QuickCastTests  (test)         XCTest suite
 ```
 
-### QuickCastCore
+## QuickCastCore
 
-- `FileType.swift` / `FileTypeDetector.swift` — map a URL to a broad `FileType`
-  (image / pdf / video / audio / document / archive / other), preferring path
-  extensions with a Uniform Type Identifiers fallback.
-- `RingModel.swift` — `ActionKind`, `RingItem`, `RingDefinition`, `RingKind`.
-- `RingCatalog.swift` — which items appear in each ring. Only implemented actions are
-  listed, so the UI never advertises fake functionality.
-- `RingGeometry.swift` — segment/angle math and hit-testing. Angles are measured
-  clockwise from 12 o'clock in a `+y`-up coordinate space (matching AppKit global screen
-  coordinates).
-- `Appearance.swift` — `AppTheme` and `RingVisualStyle` enums.
-- `SettingsStore.swift` — `UserDefaults`-backed, `ObservableObject` preferences.
-- `ImageConversionService.swift` — on-device image conversion via ImageIO/CoreGraphics.
-- `FileMetadataService.swift` — file info (size, kind, dates, image dimensions).
+- `FileType/FileTypeDetector` — URL → broad file type (extension + UTType fallback).
+- `RingModel/RingCatalog/ActionCatalog` — the action model and the master list of every
+  action with its ring scope. Rings are built from `ActionCatalog` and the user's
+  enabled-action preferences.
+- `RingGeometry` — segment/angle math and hit-testing.
+- `Appearance` — theme, ring style, and hotkey presets.
+- `SettingsStore` — `UserDefaults`-backed preferences (theme, accent, ring style, enabled
+  actions, hotkey, launch-at-login).
+- `ImageProcessingService` — ImageIO/CoreImage/Vision: conversion, compression, resize,
+  crop, batch, QR, metadata, face blur, redaction, subject-mask background removal,
+  shadows, collages, annotations.
+- `PDFProcessingService` — PDFKit/Vision: merge, split, reorder, delete, rotate, compress,
+  page numbers, signature annotation, form fill, encryption, PDF↔image, text, OCR.
+- `VideoProcessingService` / `AudioProcessingService` / `AVSupport` — AVFoundation:
+  transcode, compress, trim, split, merge, speed, audio/frame/GIF extraction.
+- `FileOperationsService` — move/copy/rename/duplicate, ZIP (via `ditto`), organize with
+  a non-destructive preview plan.
+- `FileMetadataService` — file info.
 
-### QuickCast
+## QuickCast (application shell)
 
-- `main.swift` — `@main` entry point that drives `NSApplication` programmatically.
-- `AppDelegate.swift` — startup wiring, appearance application, and the developer-only
-  `--render-preview` command.
-- `MenuBarController.swift` — the status-bar item and menu.
-- `GlobalInputMonitor.swift` — a `CGEventTap` that watches modifier flags and the mouse,
-  publishing `State` snapshots on the main actor.
-- `OverlayController.swift` — ring lifecycle: trigger evaluation, drag-pasteboard reading,
-  hover tracking, commit/dismiss.
-- `RadialMenuWindow.swift` — a borderless, non-activating, mouse-transparent `NSPanel`.
-- `RadialMenuView.swift` / `SectorShape.swift` / `VisualEffectView.swift` — the SwiftUI
-  rendering and the five visual styles.
-- `ActionDispatcher.swift` — executes `ActionKind` values with real, local handlers.
-- `SystemActions.swift`, `KeepAwakeController.swift`, `ToastController.swift`,
-  `PermissionManager.swift` — system helpers.
-- `SettingsWindowController.swift` / `SettingsView.swift` — the settings UI.
-- `PreviewRenderer.swift` — headless `ImageRenderer`-based rendering for visual QA.
+- `main.swift` / `AppDelegate` — programmatic `NSApplication` lifecycle, wiring, and
+  the developer-only `--render-preview` / `--check-permission` flags.
+- `GlobalInputMonitor` — a `CGEventTap` publishing modifier/mouse state and key codes.
+- `OverlayController` — ring lifecycle: trigger evaluation, drag-pasteboard reading,
+  hover, keyboard navigation, commit/dismiss.
+- `RadialMenuWindow` / `RadialMenuView` / `SectorShape` / `VisualEffectView` — overlay UI.
+- `ActionDispatcher` — executes every `ActionKind`, offloading work off the main thread
+  with a progress HUD and reveal-on-success.
+- `Prompts` / `CropEditor` — modal parameter input and interactive cropping.
+- `ClipboardController`, `FileShelf`, `EmojiPickerController`, `CleanKeyboardController`,
+  `HotKeyManager`, `KeepAwakeController`, `SystemActions`, `ToastController`,
+  `PermissionManager`, `SettingsWindowController`, `WelcomeWindowController`.
 
 ## How the core interaction works
 
-1. `GlobalInputMonitor` installs a `CGEventTap` (`.listenOnly`) for
-   `flagsChanged`, `leftMouseDown/Up`, `mouseMoved` and `leftMouseDragged`. This requires
-   the Accessibility trust grant, so `PermissionManager` onboards it on first launch.
-2. Each relevant event produces an immutable `State { option, command, mouseDown, cursor }`
-   snapshot, delivered to `OverlayController` on the main actor.
-3. `OverlayController`:
-   - **Option + mouseDown** → reads `NSPasteboard(name: .drag)` (the system drag
-     pasteboard) to obtain the dragged file URLs, then shows the contextual ring.
-   - **Option + Command (no drag)** → shows the Quick Tools ring.
-4. The ring is a mouse-transparent `NSPanel` positioned so its center is under the
-   cursor. Hover is computed from the global cursor position via `RingGeometry.index`,
-   so the panel never interferes with an in-progress drag.
-5. Releasing the trigger modifier with a highlighted segment commits that action;
-   releasing with none highlighted (or finishing the drag) dismisses the ring.
+1. `GlobalInputMonitor` installs a `.listenOnly` `CGEventTap` for flags/mouse/key events.
+2. Each relevant event produces an immutable `State` delivered to `OverlayController` on
+   the main actor; key codes are delivered separately for keyboard navigation.
+3. `OverlayController` reads `NSPasteboard(name: .drag)` on Option+drag, or shows Quick
+   Tools on Option+Command / the Carbon hotkey.
+4. The ring is a mouse-transparent `NSPanel` centered on the cursor; hover is computed via
+   `RingGeometry.index`. Releasing the trigger modifier with a highlighted segment commits
+   the action.
+5. `ActionDispatcher` runs engine calls on a detached task and reports progress/errors.
 
 ## Concurrency
 
-The Swift 6.0 compiler is used with the Swift 5 language mode. The UI layer is annotated
-`@MainActor`; the pure core is nonisolated. The only nonisolated boundary is the
-`CGEventTap` callback, which runs on the main run loop and hops back onto the main actor
-via `MainActor.assumeIsolated`. Image conversion is offloaded off the main thread via
-`Task.detached` so large files do not freeze the UI.
+Swift 6.0 compiler with Swift 5 language mode. The UI layer is annotated `@MainActor`;
+the pure engines are nonisolated. The `CGEventTap` callback hops back to the main actor
+via `MainActor.assumeIsolated`. Processing is offloaded with `Task.detached`, and
+AVFoundation exports run on a background thread.
 
 ## Permissions and API limitations
 
 | Capability | Mechanism | Permission |
 | --- | --- | --- |
 | Option-drag detection | `CGEventTap` + drag pasteboard | Accessibility |
-| Quick Tools | same `CGEventTap` flagsChanged | Accessibility |
+| Keyboard navigation | `CGEventTap` keyDown | Accessibility |
+| Global hotkey | Carbon `RegisterEventHotKey` | none |
 | Keep Awake | `IOPMAssertion` | none |
 | Color Picker | `NSColorSampler` | none |
-| Dark/Light toggle | AppleScript → System Events | Automation |
-| Lock Screen | AppleScript keystroke | Automation + Accessibility |
+| Background removal / OCR / face blur | Vision | none |
+| Dark/Light, Lock, Mute, Mission Control | AppleScript | Automation |
 | Screenshot | `/usr/sbin/screencapture` | Screen Recording |
+| AirDrop | `NSSharingService` | none |
 | Launch at login | `SMAppService.mainApp` | signed bundle |
+| ZIP create/extract | `/usr/bin/ditto` | none |
