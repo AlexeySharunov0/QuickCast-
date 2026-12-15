@@ -64,8 +64,26 @@ struct SettingsView: View {
                         Text(PermissionManager.isTrusted ? "Granted" : "Required")
                             .foregroundStyle(PermissionManager.isTrusted ? Color.green : Color.orange)
                     }
+                    HStack {
+                        Text("Screen Recording (Screenshot)")
+                        Spacer()
+                        Text(PermissionManager.screenRecordingGranted ? "Granted" : "Optional")
+                            .foregroundStyle(PermissionManager.screenRecordingGranted ? Color.green : Color.orange)
+                    }
+                    Button("Grant All Access") {
+                        PermissionManager.requestAllNow()
+                    }
+                    Text("First-run prompts also request Automation (Dark/Light, Lock, Mute, Mission Control) and Desktop/Documents/Downloads access.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     Button("Open Accessibility Settings") {
                         PermissionManager.openAccessibilitySettings()
+                    }
+                    Button("Open Screen Recording Settings") {
+                        PermissionManager.openScreenRecordingSettings()
+                    }
+                    Button("Open Full Disk Access Settings") {
+                        PermissionManager.openFullDiskAccessSettings()
                     }
                 }
 

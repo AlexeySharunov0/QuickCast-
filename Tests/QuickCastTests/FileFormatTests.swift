@@ -129,14 +129,12 @@ final class FileFormatTests: XCTestCase {
         XCTAssertTrue(text.contains("Hello"), text)
     }
 
-    func testDocumentToPDFWithoutLibreOffice() {
+    func testDocumentToPDFWorksWithoutLibreOffice() throws {
         let txt = tempDir.appendingPathComponent("sample.txt")
-        try? Data("hello".utf8).write(to: txt)
-        if DocumentConversionService.locateLibreOffice() == nil {
-            XCTAssertThrowsError(try DocumentConversionService.convertToPDF([txt])) { error in
-                XCTAssertTrue(error.localizedDescription.contains("LibreOffice"), error.localizedDescription)
-            }
-        }
-        // If LibreOffice is installed, conversion is expected to succeed instead.
+        try Data("hello".utf8).write(to: txt)
+        let outputs = try DocumentConversionService.convert([txt], to: .pdf)
+        XCTAssertEqual(outputs.count, 1)
+        XCTAssertEqual(outputs[0].pathExtension.lowercased(), "pdf")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: outputs[0].path))
     }
 }

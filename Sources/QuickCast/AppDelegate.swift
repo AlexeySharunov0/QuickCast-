@@ -47,7 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.inputMonitor = monitor
         startMonitorIfPermitted(announce: false)
         startPermissionWatcher()
-        PermissionManager.ensureAccessibilityIfNeeded()
+        PermissionManager.requestAllOnFirstLaunch()
         ClipboardController.shared.start()
         registerGlobalHotKey()
 

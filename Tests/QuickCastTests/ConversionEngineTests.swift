@@ -59,12 +59,22 @@ final class ConversionEngineTests: XCTestCase {
         XCTAssertTrue(docx.contains(.html))
         XCTAssertTrue(docx.contains(.odt))
 
-        let xlsx = ConversionEngine.targets(from: .xlsx)
+        // Spreadsheet targets are part of the matrix; availability depends on LibreOffice,
+        // so assert the raw matrix here.
+        let xlsx = ConversionEngine.rawTargets(from: .xlsx)
         XCTAssertFalse(xlsx.contains(.xlsx))
         XCTAssertTrue(xlsx.contains(.csv))
         XCTAssertTrue(xlsx.contains(.pdf))
         XCTAssertTrue(xlsx.contains(.ods))
         XCTAssertTrue(xlsx.contains(.xls))
+    }
+
+    func testWordTargetsAvailableWithoutLibreOffice() {
+        // DOCX → PDF and text formats work with the built-in converter / textutil.
+        let docx = ConversionEngine.targets(from: .docx)
+        XCTAssertTrue(docx.contains(.pdf))
+        XCTAssertTrue(docx.contains(.txt))
+        XCTAssertTrue(docx.contains(.rtf))
     }
 
     func testPDFTargets() {
@@ -102,6 +112,76 @@ final class ConversionEngineTests: XCTestCase {
         let output = try ConversionEngine.convert(pdf, from: .pdf, to: .png)
         XCTAssertEqual(output.pathExtension.lowercased(), "png")
         XCTAssertTrue(FileManager.default.fileExists(atPath: output.path))
+    }
+
+    func testBuiltInPDFRender() throws {
+        let rtf = tempDir.appendingPathComponent("sample.rtf")
+        try Data("{\\rtf1\\ansi\\deff0 {\\fonttbl {\\f0 Helvetica;}}\\f0\\fs24 Hello Built-in PDF}".utf8).write(to: rtf)
+        let pdf = try BuiltInDocumentPDF.convert(rtf)
+        XCTAssertEqual(pdf.pathExtension.lowercased(), "pdf")
+        let document = PDFDocument(url: pdf)
+        XCTAssertNotNil(document)
+        XCTAssertGreaterThanOrEqual(document?.pageCount ?? 0, 1)
+    }
+
+    func testDocumentToPDFWithoutLibreOfficeUsesBuiltIn() throws {
+        let rtf = tempDir.appendingPathComponent("doc.rtf")
+        try Data("{\\rtf1\\ansi\\deff0 {\\fonttbl {\\f0 Helvetica;}}\\f0\\fs24 Hello}".utf8).write(to: rtf)
+        let outputs = try DocumentConversionService.convert([rtf], to: .pdf)
+        XCTAssertEqual(outputs.count, 1)
+        XCTAssertEqual(outputs[0].pathExtension.lowercased(), "pdf")
+        XCTAssertNotNil(PDFDocument(url: outputs[0]))
+    }
+
+    // MARK: - DOCX fixture
+
+    private func makeDOCX(_ name: String) throws -> URL {
+        let packageDir = tempDir.appendingPathComponent("docx-src", isDirectory: true)
+        try FileManager.default.createDirectory(at: packageDir.appendingPathComponent("_rels"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: packageDir.appendingPathComponent("word"), withIntermediateDirectories: true)
+
+        let contentTypes = """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+        <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+        <Default Extension="xml" ContentType="application/xml"/>
+        <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+        </Types>
+        """
+        let rels = """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+        <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+        </Relationships>
+        """
+        let document = """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+        <w:body><w:p><w:r><w:t>Hello Word to PDF</w:t></w:r></w:p></w:body>
+        </w:document>
+        """
+        try contentTypes.write(to: packageDir.appendingPathComponent("[Content_Types].xml"), atomically: true, encoding: .utf8)
+        try rels.write(to: packageDir.appendingPathComponent("_rels/.rels"), atomically: true, encoding: .utf8)
+        try document.write(to: packageDir.appendingPathComponent("word/document.xml"), atomically: true, encoding: .utf8)
+
+        let out = tempDir.appendingPathComponent(name)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+        process.arguments = ["-X", "-r", out.path, "[Content_Types].xml", "_rels", "word"]
+        process.currentDirectoryURL = packageDir
+        try process.run()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0)
+        return out
+    }
+
+    func testBuiltInDOCXToPDF() throws {
+        let docx = try makeDOCX("sample.docx")
+        let pdf = try BuiltInDocumentPDF.convert(docx)
+        XCTAssertEqual(pdf.pathExtension.lowercased(), "pdf")
+        XCTAssertNotNil(PDFDocument(url: pdf))
+        // The text should have been extracted into the PDF.
+        XCTAssertTrue((PDFDocument(url: pdf)?.string ?? "").contains("Hello"), "Expected DOCX text in PDF")
     }
 
     // MARK: - Ring building

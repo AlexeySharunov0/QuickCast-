@@ -12,8 +12,17 @@ public enum DocumentConversionService {
     public static func convert(_ urls: [URL], to target: FileFormat) throws -> [URL] {
         guard !urls.isEmpty else { throw ProcessingError.noInput }
 
+        // PDF: use LibreOffice when installed (best fidelity), otherwise the built-in
+        // NSAttributedString → CoreText renderer, which needs no external tools.
+        if target == .pdf {
+            if locateLibreOffice() != nil {
+                return try convertViaLibreOffice(urls, to: target)
+            }
+            return try urls.map { try BuiltInDocumentPDF.convert($0) }
+        }
+
         switch target {
-        case .pdf, .csv, .xls, .xlsx, .ods, .ppt, .pptx, .odp:
+        case .csv, .xls, .xlsx, .ods, .ppt, .pptx, .odp:
             return try convertViaLibreOffice(urls, to: target)
         case .txt, .rtf, .html, .doc, .docx, .odt:
             return try convertViaTextutil(urls, to: target)
@@ -113,6 +122,15 @@ public enum DocumentConversionService {
         var outputs: [URL] = []
         for url in urls {
             let destination = uniqueOutputURL(for: url, ext: outputExtension(for: target))
+
+            // Markdown is plain text: textutil cannot read it, so convert md→txt directly.
+            if ["md", "markdown"].contains(url.pathExtension.lowercased()), target == .txt {
+                let text = try String(contentsOf: url, encoding: .utf8)
+                try text.write(to: destination, atomically: true, encoding: .utf8)
+                outputs.append(destination)
+                continue
+            }
+
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/textutil")
             process.arguments = ["-convert", textutilFilter(for: target), "-output", destination.path, url.path]

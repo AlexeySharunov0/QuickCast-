@@ -17,11 +17,15 @@ public enum ConversionEngine {
     static let pdfTargets: [FileFormat] = [.txt, .png, .jpeg]
 
     /// Returns the formats `format` can be converted to, excluding the source and its
-    /// aliases (e.g. HEIC/HEIF).
+    /// aliases (e.g. HEIC/HEIF) and excluding targets that no installed engine can
+    /// actually produce.
     public static func targets(from format: FileFormat) -> [FileFormat] {
+        rawTargets(from: format).filter { isConversionAvailable(from: format, to: $0) }
+    }
+
+    static func rawTargets(from format: FileFormat) -> [FileFormat] {
         switch FileFormatRegistry.category(format) {
         case .image:
-            guard format != .svg, format != .raw else { return [] }
             return imageTargets.filter { !isSameFormat($0, format) }
         case .audio:
             return audioTargets.filter { !isSameFormat($0, format) }
@@ -38,14 +42,35 @@ public enum ConversionEngine {
 
     static func documentTargets(from format: FileFormat) -> [FileFormat] {
         switch format {
-        case .doc, .docx, .rtf, .odt, .txt, .md, .html, .pages:
+        case .doc, .docx, .rtf, .odt, .txt, .html:
             return [.pdf, .txt, .rtf, .html, .docx, .doc, .odt].filter { !isSameFormat($0, format) }
+        case .md:
+            return [.pdf, .txt]
         case .xls, .xlsx, .ods, .csv:
             return [.pdf, .csv, .xlsx, .xls, .ods].filter { !isSameFormat($0, format) }
         case .ppt, .pptx, .odp:
             return [.pdf, .pptx, .ppt, .odp].filter { !isSameFormat($0, format) }
         default:
             return []
+        }
+    }
+
+    /// Whether a conversion can actually be performed with the engines available now.
+    public static func isConversionAvailable(from source: FileFormat, to target: FileFormat) -> Bool {
+        switch FileFormatRegistry.category(source) {
+        case .image:
+            return FileFormatRegistry.isImageIODecodable(source) && !isSameFormat(source, target)
+        case .document:
+            let wordProcessing: Set<FileFormat> = [.doc, .docx, .rtf, .odt, .txt, .html, .md]
+            if wordProcessing.contains(source) {
+                return target == .pdf || [.txt, .rtf, .html, .doc, .docx, .odt].contains(target)
+            }
+            // Spreadsheets and presentations need LibreOffice.
+            return DocumentConversionService.locateLibreOffice() != nil
+        case .audio, .video, .pdf:
+            return !isSameFormat(source, target)
+        case .archive, .other:
+            return false
         }
     }
 
