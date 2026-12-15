@@ -55,6 +55,18 @@ broken output is advertised. Install it once for free:
 brew install --cask libreoffice
 ```
 
+**Font fidelity:** conversions run LibreOffice with a fontconfig that exposes all system
+fonts and maps common Word fonts to metric-compatible faces (Calibri→Carlito,
+Cambria→Caladea, Aptos→Liberation Sans, Times New Roman→Liberation Serif, …). If a
+document references a font that is not installed and has no known substitute, the app
+reports the substituted fonts after conversion instead of silently changing typography.
+
+**Image fidelity:** format conversion preserves EXIF/GPS/ICC metadata, orientation, alpha
+(where the target supports it) and aspect ratio. Conversions never resize or crop.
+
+**Lossy targets:** formats that cannot represent all source information (TXT, CSV, GIF,
+raster PDF pages) show an explicit note about what was not preserved.
+
 ## Requirements & permissions
 
 - macOS 14 or later, Apple Silicon.

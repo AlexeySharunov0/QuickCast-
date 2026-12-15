@@ -115,6 +115,43 @@ public enum ConversionEngine {
         backend(from: source, to: target) != .none
     }
 
+    /// Human-readable notes about what the target format fundamentally cannot represent,
+    /// so a conversion never silently discards information.
+    public static func limitations(from source: FileFormat, to target: FileFormat) -> [String] {
+        var notes: [String] = []
+        let sourceCategory = FileFormatRegistry.category(source)
+        let targetCategory = FileFormatRegistry.category(target)
+
+        let alphaFormats: Set<FileFormat> = [.png, .heic, .heif, .webp, .gif, .tiff, .ico, .icns, .avif]
+        if sourceCategory == .image, alphaFormats.contains(source), target == .jpeg || target == .bmp {
+            notes.append("\(target.displayName) does not support transparency; transparent areas are flattened.")
+        }
+        if source == .pdf, target == .png || target == .jpeg {
+            notes.append("Pages are rasterized; text is no longer selectable.")
+        }
+        if target == .txt {
+            notes.append("TXT is plain text: formatting, images and tables are not preserved.")
+        }
+        if target == .csv {
+            notes.append("CSV is plain text: cell formatting, colors and formulas are not preserved.")
+        }
+        if sourceCategory == .video, target == .gif {
+            notes.append("GIF is limited to 256 colors and has no audio.")
+        }
+        if sourceCategory == .video, targetCategory == .audio {
+            notes.append("Only the audio track is extracted; the video is dropped.")
+        }
+        if sourceCategory == .audio,
+           [.mp3, .aac, .ogg, .opus, .wma].contains(source),
+           [.wav, .aiff, .caf].contains(target) {
+            notes.append("Decoding to \(target.displayName) does not restore quality lost in the original compressed audio.")
+        }
+        if sourceCategory == .document, target == .html || target == .rtf {
+            notes.append("Some complex Office elements (shapes, fields, certain styles) may not map exactly to \(target.displayName).")
+        }
+        return notes
+    }
+
     // MARK: - Conversion
 
     /// Performs a real conversion from `source` format to `target` format and returns the

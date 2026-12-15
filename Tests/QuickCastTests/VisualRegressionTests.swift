@@ -55,6 +55,11 @@ final class VisualRegressionTests: XCTestCase {
             "--headless", "--norestore", "--nolockcheck", "--nologo",
             "--convert-to", "pdf", "--outdir", out.path, url.path,
         ]
+        if let fontConfig = try? FontConfigBuilder.writeConfig() {
+            var environment = ProcessInfo.processInfo.environment
+            environment["FONTCONFIG_FILE"] = fontConfig.path
+            process.environment = environment
+        }
         try process.run()
         process.waitUntilExit()
         let pdf = out.appendingPathComponent(url.deletingPathExtension().lastPathComponent + ".pdf")

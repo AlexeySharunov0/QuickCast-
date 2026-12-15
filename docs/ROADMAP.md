@@ -60,6 +60,10 @@ and compare rendered pages pixel-for-pixel against a LibreOffice reference rende
 
 - **PDF → editable DOCX/ODT** is not available: LibreOffice has no export filter for
   PDF-imported documents. PDF → TXT/PNG/JPG is supported.
+- **Font substitution**: a document that references a font not installed on the Mac (and
+  with no metric-compatible alias) is rendered with a substitute font; QuickCast reports
+  the affected fonts after conversion. Pixel-identical output to Microsoft Word requires
+  the original fonts (and Microsoft Word itself); LibreOffice is the closest free engine.
 - Office conversions require LibreOffice (`brew install --cask libreoffice`) for layout
   preservation; without it those targets are hidden.
 - **PDF password removal** uses the free `qpdf` CLI when installed; PDFKit cannot remove

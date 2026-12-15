@@ -135,12 +135,49 @@ public enum ImageProcessingService {
     // MARK: - Conversion
 
     /// Converts one or more images to the target format, writing new files.
+    ///
+    /// Uses `CGImageDestinationAddImageFromSource` so the source's metadata (EXIF, GPS,
+    /// TIFF/IPTC, orientation, DPI, colour profile) is carried over and the pixels are
+    /// not re-oriented or resampled.
     public static func convert(_ urls: [URL], to format: OutputImageFormat, quality: CGFloat? = nil) throws -> [URL] {
         guard !urls.isEmpty else { throw ProcessingError.noInput }
         return try urls.map { url in
-            let image = try Codec.loadOrientedImage(from: url)
+            let source = try Codec.makeSource(url)
             let output = Codec.uniqueURL(for: url, format: format)
-            return try Codec.save(image, to: output, format: format, quality: quality)
+            guard let destination = CGImageDestinationCreateWithURL(
+                output as CFURL, format.uniformType.identifier as CFString, 1, nil
+            ) else {
+                throw ProcessingError.failed("Output format not supported on this Mac: \(format.rawValue)")
+            }
+
+            var properties: [CFString: Any] = [:]
+            if let sourceProperties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] {
+                let metadataKeys: [CFString] = [
+                    kCGImagePropertyExifDictionary,
+                    kCGImagePropertyGPSDictionary,
+                    kCGImagePropertyTIFFDictionary,
+                    kCGImagePropertyIPTCDictionary,
+                    kCGImagePropertyOrientation,
+                    kCGImagePropertyDPIWidth,
+                    kCGImagePropertyDPIHeight,
+                    kCGImagePropertyProfileName,
+                ]
+                for key in metadataKeys {
+                    if let value = sourceProperties[key] { properties[key] = value }
+                }
+            }
+            if let quality {
+                properties[kCGImageDestinationLossyCompressionQuality] = quality
+            } else if format == .jpeg || format == .heic || format == .webp {
+                properties[kCGImageDestinationLossyCompressionQuality] = 0.95
+            }
+
+            CGImageDestinationAddImageFromSource(destination, source, 0, properties as CFDictionary)
+            guard CGImageDestinationFinalize(destination) else {
+                try? FileManager.default.removeItem(at: output)
+                throw ProcessingError.failed("Could not decode \(url.lastPathComponent): the image is corrupted or uses an unsupported codec.")
+            }
+            return output
         }
     }
 

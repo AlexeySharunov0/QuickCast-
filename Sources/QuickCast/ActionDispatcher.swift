@@ -25,15 +25,34 @@ final class ActionDispatcher {
 
     private func convert(files: [URL], to target: FileFormat) async throws {
         guard !files.isEmpty else { return }
+        let sourceFormats = files.map { FileTypeDetector.specificFormat(of: $0) }
+        var notes = Set(sourceFormats.flatMap { ConversionEngine.limitations(from: $0, to: target) })
+
         toast.showProgress("Converting…")
         defer { toast.hideProgress() }
-        let outputs = try await runOffloaded {
-            try files.map { url in
+        let result = try await runOffloaded { () -> ([URL], [FontSubstitution]) in
+            let outputs = try files.map { url -> URL in
                 let source = FileTypeDetector.specificFormat(of: url)
                 return try ConversionEngine.convert(url, from: source, to: target)
             }
+            let fonts = files.flatMap { FontAudit.substitutions(in: $0) }
+            return (outputs, fonts)
         }
-        revealAndToast(outputs, message: "Converted to \(target.displayName)")
+
+        if !result.1.isEmpty {
+            let list = result.1
+                .map { sub in sub.substitute.map { "\(sub.source) → \($0)" } ?? "\(sub.source) (generic substitute)" }
+                .joined(separator: ", ")
+            notes.insert("Fonts not installed — visually matched substitutes used: \(list)")
+        }
+        revealAndToast(result.0, message: "Converted to \(target.displayName)")
+
+        if !notes.isEmpty {
+            Prompts.showMessage(
+                "Converted to \(target.displayName)",
+                text: notes.sorted().map { "• \($0)" }.joined(separator: "\n")
+            )
+        }
     }
 
     func perform(_ action: ActionKind, files: [URL]) async {

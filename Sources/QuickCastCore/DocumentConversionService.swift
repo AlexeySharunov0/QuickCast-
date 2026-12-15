@@ -178,6 +178,12 @@ public enum DocumentConversionService {
             "--outdir", tempDir.path,
             url.path,
         ]
+        // Use the system fonts plus metric-compatible aliases for missing Word fonts.
+        if let fontConfig = try? FontConfigBuilder.writeConfig() {
+            var environment = ProcessInfo.processInfo.environment
+            environment["FONTCONFIG_FILE"] = fontConfig.path
+            process.environment = environment
+        }
         try process.run()
         process.waitUntilExit()
         guard process.terminationStatus == 0 else {
