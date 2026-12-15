@@ -9,7 +9,7 @@ public enum OutputImageFormat: String, CaseIterable, Sendable {
     case heic
     case webp
 
-    var uniformType: UTType {
+    public var uniformType: UTType {
         switch self {
         case .png: return .png
         case .jpeg: return .jpeg
