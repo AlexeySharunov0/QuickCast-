@@ -60,7 +60,17 @@ final class ActionDispatcher {
 
     private func confirmFonts(for documents: [URL]) async -> Bool {
         let report = (try? await runOffloaded { FontManager.preflightFonts(for: documents) }) ?? FontPreflightReport()
-        guard report.hasMissing else { return true }
+        if !report.hasMissing {
+            if !report.acceptedIssues.isEmpty {
+                let names = report.acceptedIssues.prefix(3).map { issue in
+                    "\(issue.name) → \(issue.proposedSubstitute ?? "system fallback")"
+                }.joined(separator: ", ")
+                let more = report.acceptedIssues.count > 3 ? " (+" + "\(report.acceptedIssues.count - 3)" + " more)" : ""
+                toast.show("Using previously approved font substitutions: \(names)\(more)")
+            }
+            return true
+        }
+        var finalReport: FontPreflightReport?
         let decision = await FontWarningPresenter.present(
             report: report,
             install: { current in
@@ -68,9 +78,14 @@ final class ActionDispatcher {
             },
             recheck: {
                 try await self.runOffloaded { FontManager.preflightFonts(for: documents) }
-            }
+            },
+            onDecisionReport: { finalReport = $0 }
         )
-        return decision == .proceed
+        if decision == .proceed {
+            FontManager.recordAcceptedSubstitutions(in: finalReport ?? report)
+            return true
+        }
+        return false
     }
 
     func perform(_ action: ActionKind, files: [URL]) async {

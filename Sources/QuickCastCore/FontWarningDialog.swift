@@ -411,8 +411,14 @@ final class FontWarningDialogController: NSObject, NSWindowDelegate {
         let unavailable = report.unavailableIssues.count
         var text = "\(documents): \(report.issues.count) missing font\(report.issues.count == 1 ? "" : "s")"
         text += " · \(installable) can be installed · \(unavailable) cannot be obtained legally"
+        if !report.acceptedIssues.isEmpty {
+            text += " · \(report.acceptedIssues.count) previously accepted"
+        }
         if !report.embedded.isEmpty {
             text += " · \(report.embedded.count) embedded"
+        }
+        if !report.embeddedRestricted.isEmpty {
+            text += " · \(report.embeddedRestricted.count) restricted embedded"
         }
         return text
     }
@@ -481,6 +487,20 @@ final class FontWarningDialogController: NSObject, NSWindowDelegate {
             add(report.embedded.joined(separator: ", ") + "\n", smallFont, bodyStyle, .secondaryLabelColor)
         }
 
+        if !report.embeddedRestricted.isEmpty {
+            heading("Embedded fonts with restricted permissions (not used)")
+            add(report.embeddedRestricted.joined(separator: ", ") + "\n", smallFont, bodyStyle, .secondaryLabelColor)
+            add("The embedded copies have OS/2 flags that do not permit rendering them for this conversion. They are left untouched and reported below with a legal substitute.\n", smallFont, bodyStyle, .secondaryLabelColor)
+        }
+
+        if !report.acceptedIssues.isEmpty {
+            heading("Previously accepted substitutions (\(report.acceptedIssues.count))")
+            for issue in report.acceptedIssues {
+                add("• \(issue.name) → \(issue.proposedSubstitute ?? "system fallback")\n", smallFont, bulletStyle, .secondaryLabelColor)
+            }
+            add("These are remembered locally and will be applied without asking again. Reset them in Settings → Fonts.\n", smallFont, bodyStyle, .secondaryLabelColor)
+        }
+
         heading("Missing fonts (\(report.issues.count))")
         for issue in report.issues {
             add("• \(issue.name)", nameFont, bulletStyle)
@@ -499,7 +519,7 @@ final class FontWarningDialogController: NSObject, NSWindowDelegate {
                 status = " — not obtainable"
             }
             add(status + "\n", smallFont, bulletStyle, .secondaryLabelColor)
-            if !issue.isInstallable {
+            if !issue.isInstallable || issue.reason.localizedCaseInsensitiveContains("embedding permissions") {
                 add("   \(issue.reason)\n", smallFont, bulletStyle, .secondaryLabelColor)
             }
         }
@@ -514,6 +534,9 @@ final class FontWarningDialogController: NSObject, NSWindowDelegate {
             add("• \(from) → \(to) (\(kind))\n", bodyFont, bulletStyle)
             if showingSubstitutions {
                 add("   \(issue.reason)\n", smallFont, bulletStyle, .secondaryLabelColor)
+                if let rationale = issue.substitutionRationale, !rationale.isEmpty {
+                    add("   Why: \(rationale)\n", smallFont, bulletStyle, .secondaryLabelColor)
+                }
                 if let candidate = issue.installCandidate {
                     add("   Install: \(candidate) from Google Fonts (OFL/Apache/UFL).\n", smallFont, bulletStyle, .secondaryLabelColor)
                 }
@@ -557,13 +580,15 @@ public enum FontWarningPresenter {
     public static func present(
         report: FontPreflightReport,
         install: @escaping (FontPreflightReport) async throws -> FontInstallResult,
-        recheck: @escaping () async throws -> FontPreflightReport
+        recheck: @escaping () async throws -> FontPreflightReport,
+        onDecisionReport: ((FontPreflightReport) -> Void)? = nil
     ) async -> FontWarningDecision {
         await acquire()
         return await withCheckedContinuation { (continuation: CheckedContinuation<FontWarningDecision, Never>) in
             let controller = FontWarningDialogController(report: report, install: install, recheck: recheck)
             activeController = controller
             controller.show { decision in
+                onDecisionReport?(controller.report)
                 activeController = nil
                 release()
                 continuation.resume(returning: decision)

@@ -45,6 +45,15 @@ final class FontWarningDialogTests: XCTestCase {
         )
     }
 
+    private func firstTextView(in view: NSView?) -> NSTextView? {
+        guard let view else { return nil }
+        if let textView = view as? NSTextView { return textView }
+        for subview in view.subviews {
+            if let found = firstTextView(in: subview) { return found }
+        }
+        return nil
+    }
+
     // MARK: - Layout
 
     func testWindowFrameStaysInsideVisibleScreenForAllSizes() {
@@ -81,6 +90,33 @@ final class FontWarningDialogTests: XCTestCase {
             XCTAssertLessThanOrEqual(frame.width, 600)
             XCTAssertLessThanOrEqual(frame.height, 540)
         }
+    }
+
+    @MainActor
+    func testAcceptedSubstitutionsAreShownButNotCountedAsBlocking() async throws {
+        let blocking = makeIssue(index: 0, installable: false)
+        let accepted = makeIssue(index: 1, installable: false)
+        let report = FontPreflightReport(
+            documentNames: ["Test.docx"],
+            referenced: [blocking.name, accepted.name],
+            installed: [],
+            embedded: [],
+            issues: [blocking],
+            acceptedIssues: [accepted]
+        )
+        let controller = FontWarningDialogController(
+            report: report,
+            install: { _ in FontInstallResult() },
+            recheck: { report }
+        )
+        controller.show { _ in }
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        let textView = try XCTUnwrap(firstTextView(in: controller.window?.contentView))
+        XCTAssertTrue(textView.string.contains("Previously accepted substitutions (1)"), textView.string)
+        XCTAssertTrue(textView.string.contains(accepted.name), textView.string)
+        XCTAssertTrue(textView.string.contains("Missing fonts (1)"), textView.string)
+        XCTAssertFalse(textView.string.contains("Missing fonts (2)"), "Accepted fonts must not be counted as blocking")
+        controller.window?.performClose(nil)
     }
 
     // MARK: - Window behavior

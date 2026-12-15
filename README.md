@@ -71,18 +71,35 @@ broken output is advertised. Install it once for free:
 brew install --cask libreoffice
 ```
 
-**Fonts:** before every layout-preserving document conversion QuickCast inspects the fonts
-the document uses (OOXML/ODF font tables, RTF/HTML font declarations, and legacy DOC/XLS/PPT
-through LibreOffice-converted OOXML) and identifies embedded fonts. Embedded fonts are used
-for rendering when their OS/2 embedding flags permit it. If fonts are missing, a compact,
-non-modal, scrollable dialog lists each missing font with its exact name, why it is
-unavailable, a proposed replacement and whether a legal install is possible. You can
-install open-source fonts (OFL/Apache/UFL, all available weights/styles) from Google Fonts
-into `~/Library/Fonts` with your permission, review substitutions, retry the conversion, or
+**Fonts:** QuickCast builds a persistent local font catalog from macOS system fonts,
+user-installed fonts, fonts bundled with installed applications (including Microsoft Office
+and LibreOffice resource folders), document-embedded fonts and previously downloaded/
+cached fonts. The catalog records family, style, weight, width, metrics, language/glyph
+coverage and source, is stored locally and is reused offline. Before every layout-preserving
+document conversion QuickCast inspects the fonts the document uses (OOXML/ODF font tables,
+RTF/HTML font declarations, and legacy DOC/XLS/PPT through LibreOffice-converted OOXML) and
+validates embedded fonts. Legally usable embedded fonts are extracted into a per-document
+cache, never installed system-wide and never shared with another conversion, and are used
+directly for rendering. OS/2 `fsType` permissions are distinguished: restricted-license or
+bitmap-only embedded fonts are not used for rendering and are reported with their flags;
+preview/print, editable and installable embedding may be used for the source document;
+only installable embedding (`fsType == 0`) is treated as permitting system installation or
+redistribution. Missing fonts are matched by category, character widths/metrics, weight,
+style and script coverage, preferring metric-compatible open families
+(Calibri→Carlito, Cambria→Caladea, Arial→Arimo, Arial Narrow→Liberation Sans Narrow,
+Times New Roman→Tinos, Courier New→Cousine, Georgia→Gelasio, …) rather than defaulting
+everything to Inter. If fonts remain missing, a compact, non-modal, scrollable dialog lists
+each missing font with its exact name, why it is unavailable, the proposed replacement and
+why the matcher chose it, and whether a legal install is possible. You can install
+open-source fonts (OFL/Apache/UFL, all available weights/styles) from Google Fonts into
+`~/Library/Fonts` with your permission, review substitutions, retry the conversion, or
 continue with the available fonts after accepting the layout warning — or close the dialog
-to cancel. Proprietary originals (Aptos, Calibri, Segoe UI, Consolas, …) are never
-downloaded or bundled; they are only replaced after the user accepts the warning. Generated
-PDFs embed the used fonts (LibreOffice default).
+to cancel. Substitutions you explicitly accept are remembered in the local font cache so
+the same fonts do not prompt again; Settings → Fonts shows the catalog, can refresh it
+(clearing cached Google Fonts availability) and can reset remembered substitutions.
+Proprietary originals (Aptos, Calibri, Segoe UI, Consolas, …) are never downloaded or
+bundled; original documents are never modified. Generated PDFs embed the used fonts
+(LibreOffice default).
 
 **Image fidelity:** format conversion preserves EXIF/GPS/ICC metadata, orientation, alpha
 (where the target supports it) and aspect ratio. Conversions never resize or crop.

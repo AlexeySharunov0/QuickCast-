@@ -178,8 +178,12 @@ public enum DocumentConversionService {
             "--outdir", tempDir.path,
             url.path,
         ]
-        // Use the system fonts plus metric-compatible aliases for missing Word fonts.
-        if let fontConfig = try? FontConfigBuilder.writeConfig() {
+        // Use system/local/application fonts plus the same per-font aliases accepted in
+        // the preflight dialog (and embedded document fonts) for LibreOffice.
+        let aliases = FontManager.conversionAliases(for: url)
+        let embeddedDirectories = FontManager.embeddedFontDirectories(for: url)
+        if let fontConfig = try? FontConfigBuilder.writeConfig(extraAliases: aliases,
+                                                               extraFontDirectories: embeddedDirectories) {
             var environment = ProcessInfo.processInfo.environment
             environment["FONTCONFIG_FILE"] = fontConfig.path
             process.environment = environment

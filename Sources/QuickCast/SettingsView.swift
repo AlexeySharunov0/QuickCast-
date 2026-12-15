@@ -6,6 +6,9 @@ import QuickCastCore
 struct SettingsView: View {
     @ObservedObject private var settings = SettingsStore.shared
     @State private var launchError: String?
+    @State private var fontCacheSummary = FontCache.summary
+    @State private var refreshingFontCatalog = false
+    @State private var fontCacheMessage: String?
 
     var body: some View {
         ScrollView {
@@ -93,6 +96,47 @@ struct SettingsView: View {
                     Text("Proprietary fonts that cannot be legally downloaded are never installed or bundled; they are reported with their exact name, the reason, and a suggested alternative.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+
+                    Divider()
+
+                    HStack(alignment: .firstTextBaseline) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Local font catalog")
+                            Text(fontCatalogStatusText)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button(refreshingFontCatalog ? "Refreshing…" : "Refresh Catalog") {
+                            refreshFontCatalog()
+                        }
+                        .disabled(refreshingFontCatalog)
+                    }
+                    Text("Discovery covers macOS system fonts, user-installed fonts, fonts inside installed applications (including Microsoft Office and LibreOffice), document-embedded fonts and QuickCast's font cache. Catalog metadata is stored locally so matching and offline conversions do not need the network.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    HStack {
+                        Text("Remembered substitutions")
+                        Spacer()
+                        Text("\(fontCacheSummary.acceptedSubstitutionCount)")
+                            .foregroundStyle(.secondary)
+                        Button("Reset") {
+                            FontManager.resetRememberedSubstitutions()
+                            fontCacheSummary = FontCache.summary
+                            fontCacheMessage = "Remembered substitutions cleared."
+                        }
+                        .disabled(fontCacheSummary.acceptedSubstitutionCount == 0)
+                    }
+                    Text("Substitutions you explicitly accepted are remembered locally so the same missing fonts do not prompt again. Reset them to review every substitution again.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    if let fontCacheMessage {
+                        Text(fontCacheMessage)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
                 Section("Transcription") {
@@ -197,6 +241,43 @@ struct SettingsView: View {
             .formStyle(.grouped)
         }
         .frame(width: 470, height: 620)
+        .onAppear {
+            fontCacheSummary = FontCache.summary
+        }
+    }
+
+    // MARK: - Font cache
+
+    private var fontCatalogStatusText: String {
+        let summary = fontCacheSummary
+        guard summary.faceCount > 0 else { return "Not built yet — it is created on the first document conversion." }
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        var text = "\(summary.familyCount) families · \(summary.faceCount) faces"
+        if let updated = summary.catalogUpdatedAt {
+            text += " · updated \(formatter.string(from: updated))"
+        }
+        if summary.downloadedFamilyCount > 0 {
+            text += " · \(summary.downloadedFamilyCount) downloaded by QuickCast"
+        }
+        return text
+    }
+
+    private func refreshFontCatalog() {
+        guard !refreshingFontCatalog else { return }
+        refreshingFontCatalog = true
+        fontCacheMessage = nil
+        Task.detached(priority: .userInitiated) {
+            let snapshot = FontCatalog.refresh(clearAvailabilityCache: true)
+            let familyCount = Set(snapshot.faces.map { $0.family.lowercased() }).count
+            await MainActor.run {
+                FontManager.invalidateAvailableFamiliesCache()
+                fontCacheSummary = FontCache.summary
+                refreshingFontCatalog = false
+                fontCacheMessage = "Font catalog refreshed: \(familyCount) families discovered locally."
+            }
+        }
     }
 
     // MARK: - Ring action groups

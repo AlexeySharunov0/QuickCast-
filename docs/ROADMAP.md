@@ -47,14 +47,23 @@ five visual styles, settings, seed actions, tests, and headless preview renderin
   sheets/slides), PDF (PDFKit + Vision OCR fallback for scans), images (Vision OCR),
   audio/video (whisper.cpp transcription + OCR of video frames), EPUB/MOBI ebooks,
   ZIP/TAR/GZ/BZ2/XZ/ZST/7Z/RAR archives (recursive), and JSON/YAML/TOML/SQL/log/INI/code.
-- **Font management**: preflights every layout-preserving document conversion (including
-  legacy DOC/XLS/PPT via LibreOffice-converted OOXML), extracts embedded fonts (used for
-  rendering when OS/2 flags permit; installed only when permitted) and shows a compact,
-  non-modal, scrollable missing-font dialog. The dialog reports each missing font's exact
-  name, reason, proposed replacement and legal install availability; the user can install
-  open-source families from Google Fonts with permission, review substitutions, retry the
-  conversion, continue after accepting the layout warning, or close. Proprietary originals
-  are never downloaded, and no font is replaced silently.
+- **Font management**: builds a persistent local catalog from system, user, application/
+  Office/LibreOffice, embedded and cached fonts (family, style, weight, width, metrics,
+  script coverage and source) and preflights every layout-preserving document conversion
+  (including legacy DOC/XLS/PPT via LibreOffice-converted OOXML). Embedded fonts are
+  validated and, when their OS/2 flags permit rendering, extracted into a per-document
+  directory and used directly without system installation; restricted or bitmap-only
+  embedded fonts are reported instead of silently used. Missing fonts are matched by
+  category, metrics/character widths, weight, style and language coverage, preferring
+  metric-compatible open families over an Inter default. A compact, non-modal, scrollable
+  missing-font dialog reports each missing font's exact name, reason, proposed replacement,
+  matcher rationale and legal install availability; the user can install open-source
+  families from Google Fonts with permission, review substitutions, retry the conversion,
+  continue after accepting the layout warning, or close. Explicitly accepted substitutions
+  are remembered in the persistent local cache, so repeat conversions do not prompt again;
+  Settings → Fonts refreshes the catalog/Google availability cache and resets remembered
+  substitutions. Proprietary originals are never downloaded, no font is replaced silently,
+  and original documents are never modified.
 - **FFmpeg media matrix**: audio MP3/M4A/AAC/WAV/AIFF/FLAC/OGG/Opus/CAF/WMA and video
   MP4/MOV/MKV/WebM/AVI/WMV/M4V/MPEG/3GP/TS/FLV, GIF and audio extraction, with codec,
   bitrate, resolution and sample-rate settings in Settings → Media Conversion.
@@ -92,10 +101,25 @@ and compare rendered pages pixel-for-pixel against a LibreOffice reference rende
   …) cannot be legally redistributed; QuickCast offers to install the closest open-source
   families (Inter, Carlito, Caladea, Source Code Pro, …) with all available weights/styles
   with the user's permission, after showing the exact name, reason and suggested replacement.
-  Embedded fonts are used for rendering when permitted by OS/2 embedding flags. Choosing
-  "Continue with Available Fonts" explicitly accepts possible differences in width, weight,
-  line breaks and layout. Pixel-identical output to Microsoft Word still requires Word and
-  the original licensed fonts; LibreOffice is the closest free engine.
+  Embedded fonts are used for rendering only when their OS/2 embedding flags permit it;
+  restricted or bitmap-only embedded fonts are reported with their flags and replaced only
+  after the user accepts the warning. Embedded fonts are document-scoped and never installed
+  system-wide. Choosing "Continue with Available Fonts" explicitly accepts possible
+  differences in width, weight, line breaks and layout; remembered choices apply
+  automatically to later conversions until reset in Settings → Fonts. Pixel-identical
+  output to Microsoft Word still requires Word and the original licensed fonts; LibreOffice
+  is the closest free engine.
+- **Embedded font formats**: DOCX `.odttf` obfuscation, raw SFNT files, PPTX EOT
+  `.fntdata` (uncompressed or `0x50`-XOR variants), XLSX `xl/fonts` and ODF `Fonts/` are
+  decoded and integrity-checked by QuickCast. MicroType Express-compressed EOT (used by
+  some PowerPoint files) is recognized as an embedded declaration but not decoded by
+  QuickCast; those faces are left to LibreOffice's own embedded-font importer rather than
+  forcing an install or substitution prompt. Restricted-license and bitmap-only embedded
+  outlines are never extracted for rendering.
+- Font matching for an original that is not installed and has no metric-compatible open
+  counterpart cannot know the original's exact character widths; it ranks local families
+  by category-typical metrics, width/weight/style hints and script coverage, and shows the
+  rationale before substitution. Pixel-identical output still requires the original font.
 - Office conversions require LibreOffice (`brew install --cask libreoffice`) for layout
   preservation; without it those targets are hidden.
 - **PDF password removal** uses the free `qpdf` CLI when installed; PDFKit cannot remove

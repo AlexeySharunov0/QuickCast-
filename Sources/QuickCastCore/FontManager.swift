@@ -9,35 +9,105 @@ public struct FontFileInfo: Sendable {
     public let fsType: UInt16
     /// OS/2 fsType bit 3 (0x0008) means "installable embedding".
     public var installable: Bool { fsType == 0 || (fsType & 0x0008) != 0 }
-    /// Bit 1 (0x0002) is "Restricted License embedding": the font may not be used
-    /// outside the document it was embedded in.
-    public var allowsEmbedding: Bool { (fsType & 0x0002) == 0 && (fsType & 0x0200) == 0 }
+    public var embeddingPermissions: FontEmbeddingPermissions { FontEmbeddingPermissions(rawValue: fsType) }
+    /// Legacy convenience flag: whether the embedded font may be used to render its own
+    /// document. See `embeddingPermissions` for the full rendering/installation/
+    /// redistribution distinction.
+    public var allowsEmbedding: Bool { embeddingPermissions.allowsRenderingFromDocument }
+}
+
+/// OS/2 fsType permissions, kept separate so rendering, installation and redistribution
+/// are not conflated. An embedded font may be used to render its own document when its
+/// flags permit embedding; restricted-license and bitmap-only fonts are not used that way.
+/// Permission to render is never treated as permission to install or redistribute.
+public struct FontEmbeddingPermissions: Sendable {
+    public let rawValue: UInt16
+
+    public init(rawValue: UInt16) { self.rawValue = rawValue }
+
+    /// Document-scoped rendering of a font that is already part of the source document.
+    /// Restricted-license and bitmap-only embedding do not permit extracting/using the
+    /// outline font this way. Preview/print, editable and installable embedding do.
+    public var allowsRenderingFromDocument: Bool {
+        if isRestrictedLicense { return false }
+        if isBitmapOnly { return false }
+        return true
+    }
+    /// Only "installable embedding" (fsType == 0) clearly permits system installation.
+    public var allowsSystemInstallation: Bool { rawValue == 0 }
+    public var allowsRedistribution: Bool { rawValue == 0 }
+    public var isRestrictedLicense: Bool { (rawValue & 0x0002) != 0 }
+    public var isPreviewAndPrintOnly: Bool { (rawValue & 0x0004) != 0 && (rawValue & 0x0008) == 0 }
+    public var isEditableEmbedding: Bool { (rawValue & 0x0008) != 0 }
+    public var allowsSubsetting: Bool { (rawValue & 0x0100) == 0 }
+    public var isBitmapOnly: Bool { (rawValue & 0x0200) != 0 }
+
+    public var summary: String {
+        if rawValue == 0 { return "installable embedding" }
+        var parts: [String] = []
+        if isRestrictedLicense { parts.append("restricted license embedding") }
+        if isPreviewAndPrintOnly { parts.append("preview & print embedding only") }
+        if isEditableEmbedding { parts.append("editable embedding") }
+        if (rawValue & 0x0100) != 0 { parts.append("no subsetting") }
+        if isBitmapOnly { parts.append("bitmap embedding only") }
+        return parts.isEmpty ? "embedding restricted" : parts.joined(separator: ", ")
+    }
 }
 
 public struct EmbeddedFont: Sendable {
     public let family: String?
+    public let declaredName: String?
+    public let styleName: String?
     public let fileName: String
     public let data: Data
+
+    public init(family: String?, declaredName: String? = nil, styleName: String? = nil,
+                fileName: String, data: Data) {
+        self.family = family
+        self.declaredName = declaredName
+        self.styleName = styleName
+        self.fileName = fileName
+        self.data = data
+    }
+}
+
+struct EmbeddedFontInfo {
+    var fonts: [EmbeddedFont] = []
+    var fontDirectory: URL?
+    var declaredNames: Set<String> = []
+    var internalFamilies: Set<String> = []
+    /// Names that may legally be used to render the source document.
+    var usableNames: Set<String> = []
+    /// Embedded fonts whose embedding permissions do not permit rendering.
+    var restrictedNames: Set<String> = []
+    var restrictedReasons: [String: String] = [:]
+    var aliases: [String: String] = [:]
+    var permissions: [String: FontEmbeddingPermissions] = [:]
+
+    var allNames: Set<String> { declaredNames.union(internalFamilies) }
 }
 
 
-/// Automatic font management. Missing document fonts are resolved from:
-/// 1. fonts embedded in the document itself (respecting OS/2 fsType embedding permissions);
-/// 2. legally redistributable open-source families downloaded from Google Fonts
-///    (OFL/Apache/UFL) with all their available weights and styles.
+/// Font management built around a persistent local catalog and cache:
+/// 1. discovered system, user, application/Office/LibreOffice and cached fonts;
+/// 2. embedded fonts in the document itself (validated and used only when OS/2 fsType
+///    permissions allow rendering; scoped to the source document);
+/// 3. metric/category/coverage-aware matching against locally available families,
+///    preferring metric-compatible open substitutes;
+/// 4. legally redistributable open-source families from Google Fonts (OFL/Apache/UFL)
+///    installed only with explicit user permission.
 ///
 /// Proprietary originals that cannot be legally downloaded (Aptos, Calibri, Segoe UI, …)
-/// are replaced by the closest open-source family where one exists, and the limitation is
-/// reported to the user instead of silently substituting.
+/// are replaced by the best local family, and the limitation and rationale are reported to
+/// the user instead of silently substituting. Explicitly accepted substitutions are
+/// remembered in the persistent cache so repeat conversions need not prompt again.
 public enum FontManager {
 
     public static let installDirectory = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Fonts", isDirectory: true)
-    public static let embeddedDirectory: URL = {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
-        return base.appendingPathComponent("QuickCast/Fonts/Embedded", isDirectory: true)
-    }()
+    public static var embeddedDirectory: URL {
+        FontCache.storageDirectory.appendingPathComponent("Embedded", isDirectory: true)
+    }
 
     /// Requested family (lowercase) → open-source family to install.
     static let candidates: [String: (family: String, proprietary: Bool)] = [
@@ -47,7 +117,7 @@ public enum FontManager {
         "cambria math": ("Caladea", true),
         "aptos": ("Inter", true),
         "aptos display": ("Inter", true),
-        "aptos narrow": ("Inter", true),
+        "aptos narrow": ("Liberation Sans Narrow", true),
         "segoe ui": ("Inter", true),
         "segoe ui semibold": ("Inter", true),
         "segoe ui light": ("Inter", true),
@@ -59,7 +129,7 @@ public enum FontManager {
         "palatino linotype": ("EB Garamond", true),
         "consolas": ("Source Code Pro", true),
         "arial": ("Arimo", true),
-        "arial narrow": ("Arimo", true),
+        "arial narrow": ("Liberation Sans Narrow", true),
         "times new roman": ("Tinos", true),
         "courier new": ("Cousine", true),
         "verdana": ("Noto Sans", true),
@@ -119,7 +189,7 @@ public enum FontManager {
         var families = Set<String>()
         let coreTextNames = (CTFontManagerCopyAvailableFontFamilyNames() as NSArray).compactMap { $0 as? String }
         for name in coreTextNames { families.insert(normalize(name)) }
-        for directory in [installDirectory, embeddedDirectory] {
+        for directory in [installDirectory] {
             for file in fontFiles(in: directory) {
                 if let data = try? Data(contentsOf: file), let info = parseFontInfo(data), let family = info.family {
                     families.insert(normalize(family))
@@ -187,18 +257,26 @@ public enum FontManager {
         installedNames.insert(key)
         cachedFamilies = nil
         lock.unlock()
+        FontCache.rememberDownloadedFamily(family)
+        for url in installed {
+            if let data = try? Data(contentsOf: url), let info = parseFontInfo(data), let infoFamily = info.family {
+                FontCache.rememberDownloadedFamily(infoFamily)
+            }
+        }
+        FontCatalog.invalidate()
+        FontCache.clearCatalog()
         refreshFontCaches()
         return installed
     }
 
     /// Re-scans font directories so LibreOffice/fontconfig see newly installed fonts.
-    public static func refreshFontCaches() {
+    public static func refreshFontCaches(extraFontDirectories: [URL] = []) {
         lock.lock()
         cachedFamilies = nil
         lock.unlock()
         if let fcCache = FFmpegSupport.locate("fc-cache", extra: ["/opt/homebrew/bin/fc-cache", "/usr/local/bin/fc-cache"]) {
             var environment: [String: String] = [:]
-            if let config = try? FontConfigBuilder.writeConfig() {
+            if let config = try? FontConfigBuilder.writeConfig(extraFontDirectories: extraFontDirectories) {
                 environment["FONTCONFIG_FILE"] = config.path
             }
             _ = try? FFmpegSupport.run(fcCache, arguments: ["-f"], environment: environment)
@@ -222,64 +300,383 @@ public enum FontManager {
         return string.isEmpty ? "font" : string
     }
 
+    // MARK: - Catalog, decisions and conversion planning
+
+    public static func invalidateAvailableFamiliesCache() {
+        lock.lock()
+        cachedFamilies = nil
+        lock.unlock()
+    }
+
+    /// Families usable by conversion: CoreText/system/user/installed fonts plus every
+    /// application/Office/LibreOffice/cached family discovered by the local catalog.
+    public static func conversionAvailableFamilies() -> Set<String> {
+        var families = availableFamilies()
+        families.formUnion(FontCatalog.globallyAvailableFamilyNames())
+        return families
+    }
+
+    public static func recordAcceptedSubstitutions(in report: FontPreflightReport) {
+        for issue in report.issues where issue.substituteAvailable {
+            guard let substitute = issue.proposedSubstitute, !substitute.isEmpty else { continue }
+            FontCache.rememberAcceptedSubstitute(requested: issue.name, substitute: substitute)
+        }
+    }
+
+    public static func resetRememberedSubstitutions() {
+        FontCache.clearAcceptedSubstitutions()
+    }
+
+    /// Picks the concrete locally available substitute for a missing family. This is the
+    /// single source of truth used by both the preflight dialog and the actual conversion
+    /// aliases so the user sees exactly what will be used.
+    static func localSubstitute(for requested: String, available: Set<String>,
+                                catalog: FontCatalogSnapshot,
+                                profile: FontDocumentProfile) -> FontSubstitutionMatch? {
+        let key = normalize(requested)
+        if let stored = FontCache.acceptedSubstitute(for: requested),
+           available.contains(normalize(stored)),
+           substituteMeetsRequirements(family: stored, catalog: catalog, profile: profile) {
+            return FontSubstitutionMatch(family: stored, score: .greatestFiniteMagnitude,
+                                         rationale: "previously approved substitute")
+        }
+        if let mapping = candidates[key] {
+            let candidate = mapping.family
+            if available.contains(normalize(candidate)) {
+                return FontSubstitutionMatch(family: candidate, score: .greatestFiniteMagnitude,
+                                             rationale: mapping.proprietary ? "metric-compatible open substitute" : "open-source family")
+            }
+        }
+        return FontMatcher.bestSubstitute(
+            for: requested,
+            availableFamilies: available,
+            catalog: catalog,
+            requiredScripts: profile.scripts,
+            styleRequirements: profile.styleRequirements,
+            preferredCategory: FontMatcher.categoryHint(for: requested)
+        )
+    }
+
+    private static func substituteMeetsRequirements(family: String, catalog: FontCatalogSnapshot,
+                                                    profile: FontDocumentProfile) -> Bool {
+        let key = normalize(family)
+        let faces = catalog.faces.filter { normalize($0.family) == key }
+        guard !faces.isEmpty else { return true }
+        let scripts = Set(faces.flatMap(\.coverage))
+        for script in profile.scripts where script != .emoji && !scripts.contains(script) { return false }
+        if profile.usesItalic, !faces.contains(where: \.isItalic) { return false }
+        if profile.usesBold, !faces.contains(where: { $0.weight >= 600 || $0.styleName.lowercased().contains("bold") }) { return false }
+        return true
+    }
+
+    /// Font aliases for LibreOffice/fontconfig: embedded declared names mapped to their
+    /// internal family and every genuinely missing family mapped to the same local
+    /// substitute the preflight dialog presented.
+    public static func conversionAliases(for url: URL) -> [String: [String]] {
+        let format = FileTypeDetector.specificFormat(of: url)
+        guard FileFormatRegistry.category(format) == .document else { return [:] }
+        let referenced = FontAudit.referencedFonts(in: url)
+        let embedded = embeddedFontInfo(for: url)
+        var aliases: [String: [String]] = [:]
+        let available = conversionAvailableFamilies()
+        for (declared, internalFamily) in embedded.aliases {
+            let internallyEmbedded = embedded.usableNames.contains { normalize($0) == normalize(internalFamily) }
+            if internallyEmbedded || available.contains(normalize(internalFamily)) {
+                aliases[declared] = [internalFamily]
+            }
+        }
+        let missing = referenced.filter { name in
+            let key = normalize(name)
+            return !available.contains(key) && !embedded.usableNames.contains(where: { normalize($0) == key })
+        }
+        guard !missing.isEmpty else { return aliases }
+        let profile = FontDocumentProfile.analyze(url: url)
+        let catalog = FontCatalog.snapshot()
+        for name in missing {
+            if let match = localSubstitute(for: name, available: available, catalog: catalog, profile: profile) {
+                aliases[name] = [match.family]
+            }
+        }
+        return aliases
+    }
+
     // MARK: - Embedded fonts
 
     public static func extractEmbeddedFonts(from url: URL) -> [EmbeddedFont] {
-        let ext = url.pathExtension.lowercased()
-        guard ["docx", "docm", "xlsx", "xlsm", "pptx", "pptm", "odt", "ods", "odp"].contains(ext) else { return [] }
-        var results: [EmbeddedFont] = []
-        guard let entries = TextExtractionService.zipEntries(url) else { return [] }
+        embeddedFontInfo(for: url).fonts
+    }
 
-        if ext == "docx" || ext == "docm" {
-            // Map fontTable.xml relationships (rId → fonts/fontN.odttf).
-            var relationships: [String: String] = [:]
-            if let rels = TextExtractionService.zipData(url, "word/_rels/fontTable.xml.rels"),
-               let xml = String(data: rels, encoding: .utf8) {
-                let regex = try? NSRegularExpression(pattern: "<Relationship\\b[^>]*>")
-                let ns = xml as NSString
-                for match in regex?.matches(in: xml, range: NSRange(location: 0, length: ns.length)) ?? [] {
-                    let tag = ns.substring(with: match.range)
-                    guard let id = firstMatch(#"Id="([^"]+)""#, in: tag),
-                          let target = firstMatch(#"Target="([^"]+)""#, in: tag) else { continue }
-                    relationships[id] = target.hasPrefix("/") ? String(target.dropFirst()) : "word/" + target
+    public static func embeddedFontDeclarations(from url: URL) -> [String] {
+        embeddedFontInfo(for: url).allNames.sorted()
+    }
+
+    static func embeddedFontInfo(for url: URL) -> EmbeddedFontInfo {
+        var info = EmbeddedFontInfo()
+        let ext = url.pathExtension.lowercased()
+        guard ["docx", "docm", "xlsx", "xlsm", "pptx", "pptm", "odt", "ods", "odp"].contains(ext),
+              let entries = TextExtractionService.zipEntries(url) else { return info }
+        var processed = Set<String>()
+        var wroteFont = false
+        let documentDirectory = embeddedFontDirectory(for: url)
+        var extractedUsableFont = false
+
+        func process(entry: String, data: Data, declaredName: String?, styleName: String?, fontKey: String?) {
+            guard processed.insert(entry).inserted else { return }
+            var payload = data
+            if entry.lowercased().hasSuffix(".odttf"), let fontKey {
+                payload = deobfuscate(data, fontKey: fontKey)
+            }
+            switch unwrapEmbeddedFont(payload) {
+            case .compressedEOT:
+                // MicroType Express compression is decoded by LibreOffice's own embedded
+                // font importer; QuickCast records the declaration without extracting.
+                if let declaredName {
+                    info.declaredNames.insert(declaredName)
+                    info.usableNames.insert(declaredName)
+                }
+            case .invalid:
+                break
+            case .sfnt(let sfnt):
+                guard let fileInfo = parseFontInfo(sfnt) else { break }
+                let internalFamily = fileInfo.family ?? declaredName
+                let permissions = FontEmbeddingPermissions(rawValue: fileInfo.fsType)
+                if let declaredName {
+                    info.declaredNames.insert(declaredName)
+                    info.permissions[declaredName] = permissions
+                }
+                if let internalFamily {
+                    info.internalFamilies.insert(internalFamily)
+                    info.permissions[internalFamily] = permissions
+                }
+                guard let internalFamily else { break }
+                info.fonts.append(EmbeddedFont(family: internalFamily, declaredName: declaredName,
+                                               styleName: styleName,
+                                               fileName: (entry as NSString).lastPathComponent, data: sfnt))
+                if !permissions.allowsRenderingFromDocument {
+                    for name in [declaredName, internalFamily].compactMap({ $0 }) {
+                        info.restrictedNames.insert(name)
+                        info.restrictedReasons[name] = permissions.summary
+                    }
+                    break
+                }
+                for name in [declaredName, internalFamily].compactMap({ $0 }) {
+                    info.usableNames.insert(name)
+                }
+                if let declaredName, normalize(declaredName) != normalize(internalFamily) {
+                    info.aliases[declaredName] = internalFamily
+                }
+                extractedUsableFont = true
+                if writeEmbeddedFont(sfnt, family: internalFamily,
+                                     fileName: (entry as NSString).lastPathComponent,
+                                     directory: documentDirectory) {
+                    wroteFont = true
                 }
             }
-            var keysByFile: [String: String] = [:] // entry path → fontKey GUID
+        }
+
+        if ext == "docx" || ext == "docm" {
+            let relationships = zipRelationships(url, path: "word/_rels/fontTable.xml.rels")
+            var keysByEntry: [String: String] = [:]
+            var declaredByEntry: [String: (name: String, style: String)] = [:]
             if let fontTable = TextExtractionService.zipData(url, "word/fontTable.xml"),
                let xml = String(data: fontTable, encoding: .utf8) {
-                let regex = try? NSRegularExpression(pattern: "<w:font\\b[^>]*w:name=\"([^\"]+)\"[^>]*>(.*?)</w:font>", options: [.dotMatchesLineSeparators])
-                let ns = xml as NSString
-                for match in regex?.matches(in: xml, range: NSRange(location: 0, length: ns.length)) ?? [] where match.numberOfRanges >= 3 {
-                    let body = ns.substring(with: match.range(at: 2))
+                for groups in regexGroups(#"<w:font\b[^>]*w:name="([^"]+)"[^>]*>(.*?)</w:font>"#, in: xml) where groups.count >= 2 {
+                    let declared = groups[0]
+                    let body = groups[1]
                     let key = firstMatch(#"w:fontKey[^>]*w:val="([^"]+)""#, in: body)
-                    for embed in matches(#"w:embed(?:Regular|Bold|Italic|BoldItalic)[^>]*r:id="([^"]+)""#, in: body) {
-                        if let entry = relationships[embed] {
-                            if let key { keysByFile[entry] = key }
-                        }
+                    for styleGroup in regexGroups(#"(w:embed(Regular|Bold|Italic|BoldItalic))\b[^>]*r:id="([^"]+)""#, in: body) where styleGroup.count >= 3 {
+                        let relId = styleGroup[2]
+                        guard let target = relationships[relId] else { continue }
+                        let entry = resolveZipTarget(baseDirectory: "word", target: target)
+                        if let key { keysByEntry[entry] = key }
+                        declaredByEntry[entry] = (declared, styleGroup[1])
                     }
                 }
             }
-            let fontEntries = entries.filter { $0.hasPrefix("word/fonts/") }.sorted()
-            for entry in fontEntries {
+            for entry in entries where entry.hasPrefix("word/fonts/") {
                 guard let data = TextExtractionService.zipData(url, entry) else { continue }
-                var fontData = data
-                if entry.hasSuffix(".odttf"), let key = keysByFile[entry] {
-                    fontData = deobfuscate(data, fontKey: key)
+                process(entry: entry, data: data,
+                        declaredName: declaredByEntry[entry]?.name,
+                        styleName: declaredByEntry[entry]?.style,
+                        fontKey: keysByEntry[entry])
+            }
+        }
+
+        if ext == "pptx" || ext == "pptm" {
+            let relationships = zipRelationships(url, path: "ppt/_rels/presentation.xml.rels")
+            var declaredStyleByEntry: [String: (name: String, style: String)] = [:]
+            if let presentation = TextExtractionService.zipData(url, "ppt/presentation.xml"),
+               let xml = String(data: presentation, encoding: .utf8) {
+                for block in regexGroups(#"<p:embeddedFont>([\s\S]*?)</p:embeddedFont>"#, in: xml) where !block.isEmpty {
+                    let body = block[0]
+                    guard let typeface = firstMatch(#"<p:font\b[^>]*\btypeface="([^"]*)""#, in: body), !typeface.isEmpty else { continue }
+                    for styleGroup in regexGroups(#"<p:(regular|bold|italic|boldItalic)\b[^>]*\br:id="([^"]*)""#, in: body) where styleGroup.count >= 2 {
+                        guard let target = relationships[styleGroup[1]] else { continue }
+                        let entry = resolveZipTarget(baseDirectory: "ppt", target: target)
+                        declaredStyleByEntry[entry] = (typeface, styleGroup[0])
+                    }
                 }
-                guard let info = parseFontInfo(fontData) else { continue }
-                results.append(EmbeddedFont(family: info.family, fileName: (entry as NSString).lastPathComponent, data: fontData))
+            }
+            for entry in entries where entry.hasPrefix("ppt/fonts/") {
+                guard let data = TextExtractionService.zipData(url, entry) else { continue }
+                process(entry: entry, data: data,
+                        declaredName: declaredStyleByEntry[entry]?.name,
+                        styleName: declaredStyleByEntry[entry]?.style,
+                        fontKey: nil)
+            }
+        }
+
+        if ext == "xlsx" || ext == "xlsm" {
+            for entry in entries where entry.hasPrefix("xl/fonts/") {
+                guard let data = TextExtractionService.zipData(url, entry) else { continue }
+                process(entry: entry, data: data, declaredName: nil, styleName: nil, fontKey: nil)
             }
         }
 
         if ext == "odt" || ext == "ods" || ext == "odp" {
+            var declaredByEntry: [String: String] = [:]
+            for part in ["styles.xml", "content.xml"] {
+                guard let data = TextExtractionService.zipData(url, part),
+                      let xml = String(data: data, encoding: .utf8) else { continue }
+                for groups in regexGroups(#"<style:font-face\b[^>]*style:name="([^"]+)"[^>]*>(.*?)</style:font-face>"#, in: xml) where groups.count >= 2 {
+                    let name = groups[0]
+                    for href in regexGroups(#"svg:font-face-uri\b[^>]*xlink:href="([^"]+)""#, in: groups[1]).compactMap(\.first) {
+                        declaredByEntry[resolveZipTarget(baseDirectory: "", target: href)] = name
+                    }
+                }
+            }
             for entry in entries where entry.hasPrefix("Fonts/") {
-                guard ["ttf", "otf"].contains((entry as NSString).pathExtension.lowercased()),
-                      let data = TextExtractionService.zipData(url, entry),
-                      let info = parseFontInfo(data) else { continue }
-                results.append(EmbeddedFont(family: info.family, fileName: (entry as NSString).lastPathComponent, data: data))
+                guard let data = TextExtractionService.zipData(url, entry) else { continue }
+                let declared = declaredByEntry[entry] ?? declaredByEntry[entry.replacingOccurrences(of: "./", with: "")]
+                process(entry: entry, data: data, declaredName: declared, styleName: nil, fontKey: nil)
             }
         }
-        return results
+
+        if extractedUsableFont {
+            info.fontDirectory = documentDirectory
+            lock.lock()
+            cachedFamilies = nil
+            lock.unlock()
+        }
+        if wroteFont { refreshFontCaches(extraFontDirectories: [documentDirectory]) }
+        return info
+    }
+
+    /// The document-specific font directory containing extracted, legally usable
+    /// embedded fonts. Never includes fonts extracted for other documents.
+    public static func embeddedFontDirectories(for url: URL) -> [URL] {
+        let info = embeddedFontInfo(for: url)
+        return info.fontDirectory.map { [$0] } ?? []
+    }
+
+    private static func embeddedFontDirectory(for source: URL) -> URL {
+        let key = fnv1a(Data(source.standardizedFileURL.path.utf8))
+        return embeddedDirectory.appendingPathComponent(String(key, radix: 16), isDirectory: true)
+    }
+
+    private static func zipRelationships(_ url: URL, path: String) -> [String: String] {
+        guard let data = TextExtractionService.zipData(url, path),
+              let xml = String(data: data, encoding: .utf8) else { return [:] }
+        var result: [String: String] = [:]
+        for groups in regexGroups(#"(<Relationship\b[^>]*>)"#, in: xml) {
+            let tag = groups[0]
+            guard !tag.contains("TargetMode=\"External\""),
+                  let id = firstMatch(#"Id="([^"]+)""#, in: tag),
+                  let target = firstMatch(#"Target="([^"]+)""#, in: tag) else { continue }
+            result[id] = target
+        }
+        return result
+    }
+
+    private static func resolveZipTarget(baseDirectory: String, target: String) -> String {
+        var path = target
+        if path.hasPrefix("/") {
+            path.removeFirst()
+        } else if !baseDirectory.isEmpty {
+            path = baseDirectory + "/" + path
+        }
+        var components: [String] = []
+        for component in path.split(separator: "/") {
+            if component == "." { continue }
+            if component == ".." {
+                if !components.isEmpty { components.removeLast() }
+                continue
+            }
+            components.append(String(component))
+        }
+        return components.joined(separator: "/")
+    }
+
+    private static func writeEmbeddedFont(_ data: Data, family: String, fileName: String,
+                                          directory: URL) -> Bool {
+        let fm = FileManager.default
+        do {
+            try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        } catch {
+            return false
+        }
+        let hash = fnv1a(data)
+        let extensionName = String(data: data.prefix(4), encoding: .ascii) == "OTTO" ? "otf" : "ttf"
+        let base = "\(sanitize(family))-\(String(hash, radix: 16))-\(sanitize((fileName as NSString).deletingPathExtension))"
+        let destination = directory.appendingPathComponent("\(base).\(extensionName)")
+        if fm.fileExists(atPath: destination.path) { return false }
+        do {
+            try data.write(to: destination)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private static func fnv1a(_ data: Data) -> UInt64 {
+        var hash: UInt64 = 0xcbf29ce484222325
+        for byte in data {
+            hash ^= UInt64(byte)
+            hash = hash &* 0x100000001b3
+        }
+        return hash
+    }
+
+    private enum EmbeddedFontUnwrap {
+        case sfnt(Data)
+        case compressedEOT
+        case invalid
+    }
+
+    private static func unwrapEmbeddedFont(_ data: Data) -> EmbeddedFontUnwrap {
+        if isValidSFNT(data) { return .sfnt(data) }
+        guard data.count >= 16 else { return .invalid }
+        let eotSize = Int(readLE32(data, 0))
+        let fontDataSize = Int(readLE32(data, 4))
+        let flags = readLE32(data, 12)
+        guard eotSize == data.count, fontDataSize > 0, fontDataSize <= data.count - 16 else { return .invalid }
+        if (flags & 0x00000004) != 0 { return .compressedEOT }
+        var payload = Data(data.suffix(fontDataSize))
+        if (flags & 0x10000000) != 0 {
+            payload = Data(payload.map { $0 ^ 0x50 })
+        }
+        return isValidSFNT(payload) ? .sfnt(payload) : .invalid
+    }
+
+    private static func isValidSFNT(_ data: Data) -> Bool {
+        guard data.count >= 12 else { return false }
+        let magic = data.prefix(4)
+        let magicString = String(data: magic, encoding: .ascii) ?? ""
+        guard magicString == "OTTO" || magicString == "true" || magic == Data([0x00, 0x01, 0x00, 0x00]) else { return false }
+        let numTables = Int(readBE16(data, 4))
+        guard numTables > 0, data.count >= 12 + numTables * 16 else { return false }
+        var tags = Set<String>()
+        for index in 0..<numTables {
+            let record = 12 + index * 16
+            let tag = String(data: data.subdata(in: record..<(record + 4)), encoding: .ascii) ?? ""
+            let offset = Int(readBE32(data, record + 8))
+            let length = Int(readBE32(data, record + 12))
+            guard offset >= 0, length >= 0, offset + length <= data.count else { return false }
+            tags.insert(tag)
+        }
+        let required: Set<String> = ["cmap", "head", "hhea", "hmtx", "maxp", "name"]
+        guard required.isSubset(of: tags) else { return false }
+        return tags.contains("glyf") || tags.contains("CFF ") || tags.contains("CFF2")
     }
 
     private static func deobfuscate(_ data: Data, fontKey: String) -> Data {
@@ -304,6 +701,21 @@ public enum FontManager {
 
     private static func firstMatch(_ pattern: String, in text: String) -> String? {
         matches(pattern, in: text).first
+    }
+
+    private static func regexGroups(_ pattern: String, in text: String) -> [[String]] {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators]) else { return [] }
+        let ns = text as NSString
+        return regex.matches(in: text, range: NSRange(location: 0, length: ns.length)).map { match in
+            guard match.numberOfRanges > 1 else { return [] }
+            return (1..<match.numberOfRanges).map { ns.substring(with: match.range(at: $0)) }
+        }
+    }
+
+    private static func readLE32(_ data: Data, _ offset: Int) -> UInt32 {
+        guard offset + 4 <= data.count else { return 0 }
+        return UInt32(data[offset]) | (UInt32(data[offset + 1]) << 8)
+            | (UInt32(data[offset + 2]) << 16) | (UInt32(data[offset + 3]) << 24)
     }
 
     private static func matches(_ pattern: String, in text: String) -> [String] {
@@ -403,7 +815,10 @@ enum GoogleFontsClient {
 
     private static let cacheLock = NSLock()
     private static var facesCache: [String: [GoogleFontFace]] = [:]
-    private static var obtainableCache: [String: Bool] = [:]
+    private static let networkLock = NSLock()
+    private static var networkProbe: (date: Date, reachable: Bool)?
+    /// Test hook: when set, network reachability is simulated instead of probing.
+    static var networkReachableOverride: Bool?
 
     static func faces(for family: String) -> [GoogleFontFace] {
         let key = family.lowercased()
@@ -422,15 +837,22 @@ enum GoogleFontsClient {
         return result
     }
 
+    static func clearCaches() {
+        cacheLock.lock()
+        facesCache = [:]
+        cacheLock.unlock()
+        networkLock.lock()
+        networkProbe = nil
+        networkLock.unlock()
+    }
+
     /// Whether a family can be legally downloaded from Google Fonts (OFL/Apache/UFL).
+    /// Results are persisted in the local font cache; an offline machine with a cached
+    /// answer performs no network request at all.
     static func isObtainable(_ family: String) -> Bool {
         let key = family.lowercased()
-        cacheLock.lock()
-        if let cached = obtainableCache[key] {
-            cacheLock.unlock()
-            return cached
-        }
-        cacheLock.unlock()
+        if let cached = FontCache.googleAvailability(for: key) { return cached }
+        guard isNetworkReachable() else { return false }
         let metadata = fetchMetadata(family)
         let licenseOK: Bool
         if let metadata {
@@ -441,10 +863,30 @@ enum GoogleFontsClient {
             licenseOK = true
         }
         let result = licenseOK && !faces(for: family).isEmpty
-        cacheLock.lock()
-        obtainableCache[key] = result
-        cacheLock.unlock()
+        FontCache.setGoogleAvailability(result, for: key)
         return result
+    }
+
+    static func isNetworkReachable() -> Bool {
+        networkLock.lock()
+        if let override = networkReachableOverride {
+            networkLock.unlock()
+            return override
+        }
+        if let probe = networkProbe, Date().timeIntervalSince(probe.date) < 30 {
+            let reachable = probe.reachable
+            networkLock.unlock()
+            return reachable
+        }
+        networkLock.unlock()
+        let result = try? FFmpegSupport.run(URL(fileURLWithPath: "/usr/bin/curl"), arguments: [
+            "-sI", "--max-time", "3", "https://fonts.googleapis.com/css2?family=Inter",
+        ])
+        let reachable = result?.status == 0
+        networkLock.lock()
+        networkProbe = (Date(), reachable)
+        networkLock.unlock()
+        return reachable
     }
 
     private static func fetchFaces(for family: String) -> [GoogleFontFace] {
@@ -536,6 +978,21 @@ enum GoogleFontsClient {
 
     private static func firstMatch(_ pattern: String, in text: String) -> String? {
         matches(pattern, in: text).first
+    }
+
+    private static func regexGroups(_ pattern: String, in text: String) -> [[String]] {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators]) else { return [] }
+        let ns = text as NSString
+        return regex.matches(in: text, range: NSRange(location: 0, length: ns.length)).map { match in
+            guard match.numberOfRanges > 1 else { return [] }
+            return (1..<match.numberOfRanges).map { ns.substring(with: match.range(at: $0)) }
+        }
+    }
+
+    private static func readLE32(_ data: Data, _ offset: Int) -> UInt32 {
+        guard offset + 4 <= data.count else { return 0 }
+        return UInt32(data[offset]) | (UInt32(data[offset + 1]) << 8)
+            | (UInt32(data[offset + 2]) << 16) | (UInt32(data[offset + 3]) << 24)
     }
 
     private static func matches(_ pattern: String, in text: String) -> [String] {

@@ -44,17 +44,43 @@ QuickCast (SwiftPM package)
   (ZIP/TAR/GZ/BZ2/XZ/ZST/7Z/RAR), and recursive handling of nested archives.
 - `SpeechTranscriptionService` — local whisper.cpp (`whisper-cli`) transcription with a
   GGML model in Application Support, plus OCR of sampled video frames.
+- `FontCatalog` / `FontCache` — discovers local fonts from CoreText-registered system and
+  user fonts, application/Office/LibreOffice font directories, embedded fonts and cached
+  downloads. Persists a JSON catalog (family, style, weight, width, metrics, script/glyph
+  coverage, source, path) plus Google Fonts availability, downloaded-family bookkeeping and
+  accepted substitution decisions under `~/Library/Application Support/QuickCast/Fonts/`.
+  The Settings → Fonts controls refresh the catalog (also clearing cached availability) and
+  reset remembered substitutions.
+- `FontMatcher` / `FontDocumentProfile` — analyzes the document's actual scripts and
+  bold/italic usage, then ranks locally available candidates by category, script coverage,
+  style/weight/width hints, category-typical metrics/character widths, name similarity and
+  common-family priority. It never defaults unknown fonts to Inter; metric-compatible
+  mappings (Calibri→Carlito, Cambria→Caladea, Arial→Arimo, Times New Roman→Tinos, …) are
+  preferred first. Embedded-only faces are excluded from global matching.
 - `FontManager` / `FontPreflight` / `FontAudit` / `FontConfigBuilder` — detects referenced
-  fonts (including legacy DOC/XLS/PPT via LibreOffice-converted OOXML), extracts embedded
-  fonts (OS/2 fsType aware; used for rendering when permitted), checks legal Google Fonts
-  availability (OFL/Apache/UFL), installs with explicit user permission into
-  `~/Library/Fonts`, refreshes fontconfig/CoreText, writes the LibreOffice fontconfig
-  (system fonts + open substitutes) and reports exact limitations.
+  fonts (including legacy DOC/XLS/PPT via LibreOffice-converted OOXML); extracts only
+  legally usable embedded fonts into a per-source-document directory under the cache
+  (`Fonts/Embedded/<document-hash>/`) and never shares them with other documents. OS/2
+  `fsType` is split into rendering, installation and redistribution permissions:
+  restricted-license and bitmap-only embedded fonts are reported but not used, while
+  preview/print, editable and installable embedding may be used for the source document;
+  only `fsType == 0` is treated as installable/redistributable. Embedded container
+  decoding covers DOCX `.odttf`, PPTX EOT `.fntdata` (uncompressed and XOR), XLSX fonts and
+  ODF `Fonts/`; MicroType Express-compressed EOT is detected but decoding is delegated to
+  LibreOffice's embedded-font importer. Checks legal Google Fonts
+  availability (OFL/Apache/UFL) using the persistent cache and an online probe only when
+  needed, installs with explicit user permission into `~/Library/Fonts`, refreshes
+  fontconfig/CoreText, and writes a per-conversion LibreOffice fontconfig containing the
+  system/local/application fonts, only the current document's embedded-font directory, and
+  dynamic aliases that match the dialog's proposed substitutes.
 - `FontWarningDialog` — the single compact, non-modal missing-font dialog
   (`NSScrollView` + `NSTextView` content, fixed button bar, screen-clamped frame, Close /
-  red close button / Escape). `FontWarningPresenter` serialises presentations so only one
-  dialog can exist at a time. Every layout-preserving document conversion in
-  `ActionDispatcher` runs the font preflight before invoking `ConversionEngine`.
+  red close button / Escape). It shows usable embedded fonts, restricted embedded fonts,
+  previously accepted substitutions, matcher rationale and legal install availability.
+  `FontWarningPresenter` serialises presentations so only one dialog can exist at a time and
+  reports the final report to `ActionDispatcher`, which records accepted substitutions only
+  after the user chooses Continue/Retry. Every layout-preserving document conversion runs
+  the font preflight before invoking `ConversionEngine`.
 - `ConversionEngine` — selects the engine per (source, target) pair and filters advertised
   targets by engine availability.
 - `DocumentConversionService` / `BuiltInTextPDF` — LibreOffice-headless Office conversions,
@@ -86,7 +112,7 @@ QuickCast (SwiftPM package)
 | FFmpeg / ffprobe | Full audio/video codec matrix, WebP encoding, GIF, probing | `brew install ffmpeg` |
 | whisper.cpp + GGML model | Local speech transcription (Extract Text) | `brew install whisper-cpp`; model auto-downloaded |
 | 7-Zip / unar | 7Z/RAR archive extraction | `brew install sevenzip unar` |
-| Google Fonts (network) | Legally redistributable missing-font downloads | automatic (OFL/Apache/UFL) |
+| Google Fonts (network) | Legally redistributable missing-font downloads | explicit user action (OFL/Apache/UFL); availability cached for offline use |
 
 Actions requiring a missing engine are hidden from the rings; their status is shown in
 Settings → Conversion Engine / Transcription. Network access is used only for those
@@ -122,5 +148,6 @@ AVFoundation exports run on a background thread.
 | Background removal / OCR / face blur | Vision | none |
 | Launch at login | `SMAppService.mainApp` | signed bundle |
 | Protected folders | macOS Files & Folders prompts | per-folder |
-| Font installation | `~/Library/Fonts` + fontconfig/CoreText refresh | none |
-| Font/model downloads | `/usr/bin/curl` to Google Fonts / Hugging Face | none (opt-out in Settings) |
+| Font installation | Explicit user action; `~/Library/Fonts` + fontconfig/CoreText refresh | none |
+| Font/model downloads | `/usr/bin/curl` to Google Fonts / Hugging Face (on demand) | none |
+| Font catalog/cache | `~/Library/Application Support/QuickCast/Fonts/` | none |
