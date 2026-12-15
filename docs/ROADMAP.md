@@ -17,10 +17,11 @@ five visual styles, settings, seed actions, tests, and headless preview renderin
   intentionally omitted.
 
 ## Phase 3 — Video & audio tools ✅ (implemented)
-- **Video**: convert MP4/MOV, compress, resolution presets, trim, split, merge, speed,
-  extract/remove audio, frame extraction, and GIF generation.
-- **Audio**: M4A/WAV/AIFF/CAF conversion, compress, trim, split, merge, speed, and
-  extraction from video.
+- **Video**: convert MP4/MOV/MKV/WebM/AVI/WMV/M4V/MPEG/3GP/TS/FLV via FFmpeg (plus GIF
+  and audio extraction), compress, resolution presets, trim, split, merge, speed, frame
+  extraction, and local transcription.
+- **Audio**: MP3/M4A/AAC/WAV/AIFF/FLAC/OGG/Opus/CAF/WMA conversion via FFmpeg, compress,
+  trim, split, merge, speed, extraction from video, and local transcription.
 
 ## Phase 4 — Clipboard, floating files, Quick Tools & advanced ✅ (implemented)
 - Searchable clipboard history with favorites.
@@ -39,6 +40,24 @@ five visual styles, settings, seed actions, tests, and headless preview renderin
 - **Remaining for a signed release**: a Developer ID identity for notarization (personal
   Apple Developer membership required — out of scope for a free, unsigned build).
 
+## Phase 6 — Extraction, fonts & complete media matrix ✅ (implemented)
+
+- **Extract Text**: universal action across DOC/DOCX/DOCM/ODT/RTF/TXT/HTML/XML/Markdown,
+  XLS/XLSX/XLSM/ODS/CSV, PPT/PPTX/PPTM/ODP (tables, shapes, headers/footers, notes, all
+  sheets/slides), PDF (PDFKit + Vision OCR fallback for scans), images (Vision OCR),
+  audio/video (whisper.cpp transcription + OCR of video frames), EPUB/MOBI ebooks,
+  ZIP/TAR/GZ/BZ2/XZ/ZST/7Z/RAR archives (recursive), and JSON/YAML/TOML/SQL/log/INI/code.
+- **Font management**: detects referenced fonts, extracts embedded fonts (installing only
+  when OS/2 embedding flags permit), downloads legally redistributable OFL/Apache/UFL
+  families with all available weights/styles from Google Fonts into `~/Library/Fonts`,
+  refreshes fontconfig/LibreOffice, retries conversion, and verifies PDF font embedding.
+- **FFmpeg media matrix**: audio MP3/M4A/AAC/WAV/AIFF/FLAC/OGG/Opus/CAF/WMA and video
+  MP4/MOV/MKV/WebM/AVI/WMV/M4V/MPEG/3GP/TS/FLV, GIF and audio extraction, with codec,
+  bitrate, resolution and sample-rate settings in Settings → Media Conversion.
+- **PDF → DOCX/ODT**: not available — no reliable local layout-preserving engine exists
+  (LibreOffice has no export filter for PDF imports). Best alternatives: PDF → TXT (with
+  OCR), PNG and JPG; these targets are advertised instead.
+
 ## Format detection, decoding & conversion architecture
 
 A centralized `FileFormat` registry maps extensions, MIME types, categories, and magic-byte
@@ -51,8 +70,10 @@ Conversions are routed to the engine that understands each format:
   **LibreOffice headless**, preserving columns, tables, shapes, images, headers/footers,
   fonts and page layout. These targets are hidden when LibreOffice is not installed.
 - **Plain text / Markdown** → built-in CoreText renderer (no rich layout to preserve).
-- **TXT extraction** → `textutil`.
-- **Images** → ImageIO/CoreGraphics; **PDF** → PDFKit; **audio/video** → AVFoundation.
+- **TXT extraction** → OOXML/ODF parsers, `textutil`, LibreOffice-converted OOXML for
+  legacy DOC/XLS/PPT, PDFKit (+Vision OCR), Vision OCR for images.
+- **Images** → ImageIO/CoreGraphics (FFmpeg fallback for WebP encoding); **PDF** → PDFKit;
+  **audio/video** → **FFmpeg** with AVFoundation fallback; **transcription** → whisper.cpp.
 
 Visual regression tests (`Tests/QuickCastTests/VisualRegressionTests.swift`) convert
 realistic fixtures (`Tests/Fixtures/rich_cv.docx`, `rich_sheet.xlsx`, `rich_slides.pptx`)
@@ -60,19 +81,28 @@ and compare rendered pages pixel-for-pixel against a LibreOffice reference rende
 
 ## Known limitations
 
-- **PDF → editable DOCX/ODT** is not available: LibreOffice has no export filter for
-  PDF-imported documents. PDF → TXT/PNG/JPG is supported.
-- **Font substitution**: a document that references a font not installed on the Mac (and
-  with no metric-compatible alias) is rendered with a substitute font; QuickCast reports
-  the affected fonts after conversion. Pixel-identical output to Microsoft Word requires
-  the original fonts (and Microsoft Word itself); LibreOffice is the closest free engine.
+- **PDF → editable DOCX/ODT** is not available: a PDF stores positioned glyphs and images,
+  not an editable document model, and LibreOffice has no export filter for PDF-imported
+  documents. QuickCast advertises and supports PDF → TXT (with OCR), PNG and JPG instead.
+- **Fonts**: the original proprietary fonts (Aptos, Calibri, Cambria, Segoe UI, Consolas,
+  …) cannot be legally redistributed; QuickCast installs the closest open-source families
+  (Inter, Carlito, Caladea, Source Code Pro, …) with all available weights/styles and
+  reports the exact limitation. Embedded fonts are extracted and used when permitted by
+  OS/2 embedding flags. Pixel-identical output to Microsoft Word still requires Word and the
+  original licensed fonts; LibreOffice is the closest free engine.
 - Office conversions require LibreOffice (`brew install --cask libreoffice`) for layout
   preservation; without it those targets are hidden.
 - **PDF password removal** uses the free `qpdf` CLI when installed; PDFKit cannot remove
   passwords. Adding a password works without dependencies.
-- **Focus mode** opens Focus settings rather than toggling, because macOS exposes no
-  public API to toggle a Focus mode directly.
-- **FLAC output** is not supported by AVFoundation; WAV/AIFF/M4A/CAF are offered instead.
+- **Media codecs**: AVFoundation cannot encode FLAC/OGG/Opus/WMA or most containers; those
+  targets require FFmpeg and are hidden without it. Conversions always transcode (no
+  container-renaming); codec/bitrate/sample-rate/resolution settings apply.
+- **Transcription**: audio/video Extract Text requires whisper.cpp; the ~148 MB base model
+  is downloaded on first use. Long media transcription time grows with duration. No audio
+  leaves the machine once the model is present.
+- **Ebooks**: EPUB and MOBI (uncompressed/PalmDOC) are parsed; HUFF/CDIC MOBI and KF8/AZW3
+  are not supported. RAR/7Z archive extraction requires 7-Zip or unar; archive recursion is
+  capped at depth 2 and 250 MB per file. DRM-protected files are not supported.
 - **PDF compress** re-rasterizes pages (most effective for image-heavy PDFs).
 - Per-action custom shortcuts are not yet implemented; the global Quick Tools shortcut
   is configurable.

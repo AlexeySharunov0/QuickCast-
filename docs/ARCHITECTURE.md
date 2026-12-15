@@ -25,16 +25,35 @@ QuickCast (SwiftPM package)
 - `RingGeometry` — segment/angle math and hit-testing.
 - `Appearance` — theme, ring style, and hotkey presets.
 - `SettingsStore` — `UserDefaults`-backed preferences (theme, accent, ring style, enabled
-  actions, hotkey, launch-at-login).
+  actions, hotkey, launch-at-login, font installation, transcription language, and media
+  conversion codec/bitrate/resolution/sample-rate settings).
 - `ImageProcessingService` — ImageIO/CoreImage/Vision: conversion, compression, resize,
   crop, batch, QR, metadata, face blur, redaction, subject-mask background removal,
-  shadows, collages, annotations.
+  shadows, collages, annotations. Encoding formats ImageIO lacks (WebP) fall back to
+  FFmpeg.
 - `PDFProcessingService` — PDFKit/Vision: merge, split, reorder, delete, rotate, compress,
   page numbers, signature annotation, form fill, encryption, PDF↔image, text, OCR.
-- `VideoProcessingService` / `AudioProcessingService` / `AVSupport` — AVFoundation:
+- `VideoProcessingService` / `AudioProcessingService` / `AVSupport` — AVFoundation fallback:
   transcode, compress, trim, split, merge, speed, audio/frame/GIF extraction.
-- `FileOperationsService` — move/copy/rename/duplicate, ZIP (via `ditto`), organize with
-  a non-destructive preview plan.
+- `FFmpegSupport` / `MediaConversionService` — discovery, probing (`ffprobe`), transcoding
+  with codec/bitrate/resolution/sample-rate settings, GIF creation, audio extraction and
+  image encoding.
+- `TextExtractionService` / `OCRService` — universal extraction: OOXML/ODF parsers (tables,
+  shapes, headers/footers, notes), legacy DOC/XLS/PPT through LibreOffice-converted OOXML,
+  PDFKit + Vision OCR, image OCR, EPUB/MOBI parsers, recursive archive extraction
+  (ZIP/TAR/GZ/BZ2/XZ/ZST/7Z/RAR), and recursive handling of nested archives.
+- `SpeechTranscriptionService` — local whisper.cpp (`whisper-cli`) transcription with a
+  GGML model in Application Support, plus OCR of sampled video frames.
+- `FontManager` / `FontAudit` / `FontConfigBuilder` — detects referenced fonts, extracts
+  embedded fonts (OS/2 fsType aware), downloads OFL/Apache/UFL families (all weights/styles)
+  from Google Fonts, installs into `~/Library/Fonts`, refreshes fontconfig/CoreText, writes
+  the LibreOffice fontconfig (system fonts + open substitutes) and reports limitations.
+- `ConversionEngine` — selects the engine per (source, target) pair and filters advertised
+  targets by engine availability.
+- `DocumentConversionService` / `BuiltInTextPDF` — LibreOffice-headless Office conversions,
+  textutil routing, and the built-in plain-text CoreText PDF renderer.
+- `FileOperationsService` — organize with a non-destructive preview plan (Finder built-ins
+  are intentionally not exposed).
 - `FileMetadataService` — file info.
 
 ## QuickCast (application shell)
@@ -48,9 +67,23 @@ QuickCast (SwiftPM package)
 - `ActionDispatcher` — executes every `ActionKind`, offloading work off the main thread
   with a progress HUD and reveal-on-success.
 - `Prompts` / `CropEditor` — modal parameter input and interactive cropping.
-- `ClipboardController`, `FileShelf`, `EmojiPickerController`, `CleanKeyboardController`,
-  `HotKeyManager`, `KeepAwakeController`, `SystemActions`, `ToastController`,
-  `PermissionManager`, `SettingsWindowController`, `WelcomeWindowController`.
+- `ClipboardController`, `FileShelf`, `CleanKeyboardController`, `HotKeyManager`,
+  `KeepAwakeController`, `ToastController`, `PermissionManager`,
+  `SettingsWindowController`, `WelcomeWindowController`.
+
+## Optional external engines (free, not bundled)
+
+| Engine | Used for | Install |
+| --- | --- | --- |
+| LibreOffice | Layout-preserving Office conversion, legacy Office text extraction | `brew install --cask libreoffice` |
+| FFmpeg / ffprobe | Full audio/video codec matrix, WebP encoding, GIF, probing | `brew install ffmpeg` |
+| whisper.cpp + GGML model | Local speech transcription (Extract Text) | `brew install whisper-cpp`; model auto-downloaded |
+| 7-Zip / unar | 7Z/RAR archive extraction | `brew install sevenzip unar` |
+| Google Fonts (network) | Legally redistributable missing-font downloads | automatic (OFL/Apache/UFL) |
+
+Actions requiring a missing engine are hidden from the rings; their status is shown in
+Settings → Conversion Engine / Transcription. Network access is used only for those
+on-demand font and model downloads; no file ever leaves the machine.
 
 ## How the core interaction works
 
@@ -82,3 +115,5 @@ AVFoundation exports run on a background thread.
 | Background removal / OCR / face blur | Vision | none |
 | Launch at login | `SMAppService.mainApp` | signed bundle |
 | Protected folders | macOS Files & Folders prompts | per-folder |
+| Font installation | `~/Library/Fonts` + fontconfig/CoreText refresh | none |
+| Font/model downloads | `/usr/bin/curl` to Google Fonts / Hugging Face | none (opt-out in Settings) |

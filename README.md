@@ -5,8 +5,9 @@ A free, native macOS radial-menu utility — a Luma Ring alternative. Drag a fil
 **⌥ Option + ⌘ Command** (or the configurable global hotkey) with nothing selected for
 the Quick Tools ring.
 
-Everything runs **locally on your Mac**. No subscriptions, no accounts, no analytics,
-no cloud processing, no uploads.
+Files are processed **locally on your Mac**. No subscriptions, no accounts, no analytics
+and no uploads. Network access is used only to download open-source fonts or the local
+speech model when needed (both optional and configurable).
 
 ## Interaction
 
@@ -21,11 +22,12 @@ no cloud processing, no uploads.
 
 | Ring | Actions |
 | --- | --- |
-| **Image** | Convert HEIC/PNG/JPEG/WebP · Compress (quality) · Resize (aspect) · Crop · Remove/replace background (Vision) · Add shadow · Blur faces · Redact · Annotate · Read QR · Collage · Image info · batch |
-| **PDF** | Merge · Split · Reorder · Delete pages · Rotate · Compress · Page numbers · Sign (image) · Fill forms · Protect with password · PDF↔images · Extract text · OCR (Vision) |
-| **Documents** | Layout-preserving Office conversion via **LibreOffice headless** — DOC/DOCX/RTF/ODT/HTML/XLS/XLSX/ODS/CSV/PPT/PPTX/ODP → PDF and other Office formats · TXT extraction (textutil) · Plain text/Markdown → PDF (built-in) |
-| **Video** | Convert MP4/MOV · Compress · Resolution · Trim · Split · Merge · Speed · Extract/remove audio · Extract frames · Video→GIF |
-| **Audio** | Convert M4A/WAV/AIFF/CAF · Compress · Trim · Split · Merge · Speed · Extract from video |
+| **Image** | Convert HEIC/PNG/JPEG/WebP/GIF/TIFF/BMP/PDF · Compress (quality) · Resize (aspect) · Crop · Remove/replace background (Vision) · Add shadow · Blur faces · Redact · Annotate · Read QR · Collage · Image info · batch · Extract Text (OCR) |
+| **PDF** | Merge · Split · Reorder · Delete pages · Rotate · Compress · Page numbers · Sign (image) · Fill forms · Protect with password · PDF↔images · Extract Text (OCR fallback) · OCR (Vision) |
+| **Documents** | Layout-preserving Office conversion via **LibreOffice headless** — DOC/DOCX/DOCM/RTF/ODT/HTML/XLS/XLSX/XLSM/ODS/CSV/PPT/PPTX/PPTM/ODP → PDF and other Office formats · Plain text/Markdown → PDF (built-in) · Extract Text |
+| **Video** | Convert MP4/MOV/MKV/WebM/AVI/WMV/M4V/MPEG/3GP/TS/FLV via **FFmpeg** (codec, bitrate and resolution from Settings) · Extract audio (all audio formats) · GIF · Compress · Resolution · Trim · Split · Merge · Speed · Extract frames · Transcribe |
+| **Audio** | Convert MP3/M4A/AAC/WAV/AIFF/FLAC/OGG/Opus/CAF/WMA via **FFmpeg** (codec, bitrate and sample rate from Settings) · Compress · Trim · Split · Merge · Speed · Extract from video · Transcribe |
+| **Extract Text** | Documents (DOC/DOCX/DOCM/ODT/RTF/TXT/HTML/XML/Markdown, XLS/XLSX/XLSM/ODS/CSV, PPT/PPTX/PPTM/ODP), PDF (OCR fallback for scans), images (Vision OCR), audio/video (local Whisper + frame OCR), EPUB/MOBI, ZIP/TAR/GZ/BZ2/XZ/ZST/7Z/RAR (recursive), JSON/YAML/TOML/SQL/log/INI/source code |
 | **Files** | Organize by type (with preview) · Undo organize · File Shelf |
 | **Quick Tools** | Clipboard history (search + favorites) · Keep Awake · Clean Keyboard |
 
@@ -39,18 +41,28 @@ File types are detected by **content (magic bytes)** first, then extension, then
 so a PNG renamed to `.jpg` is still treated correctly, and unsupported/corrupted files
 produce a specific, actionable error instead of a generic "could not decode".
 
+**Extract Text** writes a `.txt` file next to the source and works across every supported
+category. Office text is parsed from the document XML (tables, shapes, headers/footers,
+notes, multiple slides/sheets); scanned PDFs and images are OCR'd with Vision; audio and
+video are transcribed locally with whisper.cpp (video frames are also OCR'd); archives are
+unpacked and their supported files are extracted recursively; EPUB and MOBI ebooks are
+parsed. Empty results are errors, and batch extraction reports per-file failures. Actions
+whose engine is missing (Whisper for audio/video, 7-Zip/unar for RAR/7Z) are hidden rather
+than advertised.
+
 ## Conversion engines
 
 QuickCast selects the engine that actually understands each format:
 
 | Source → target | Engine |
 | --- | --- |
-| Images → images / PDF | ImageIO, Core Graphics |
-| PDF → images / text | PDFKit |
-| Audio / video | AVFoundation |
+| Images → images / PDF | ImageIO + Core Graphics (WebP via FFmpeg when ImageIO cannot encode) |
+| PDF → images / text | PDFKit (+ Vision OCR for scanned pages) |
+| Audio / video | **FFmpeg** transcoding with configurable codec/bitrate/resolution; AVFoundation fallback |
+| Audio / video → text | whisper.cpp + Vision OCR of video frames |
 | **Office documents (DOC/DOCX/RTF/ODT/HTML/XLS/XLSX/ODS/CSV/PPT/PPTX/ODP)** | **LibreOffice headless** — preserves columns, tables, shapes, images, headers/footers, fonts and page layout |
+| Office/text → text | OOXML/ODF parser, `textutil`, and LibreOffice-converted OOXML for legacy DOC/XLS/PPT |
 | Plain text / Markdown → PDF | Built-in CoreText renderer |
-| TXT extraction | `textutil` |
 
 Office conversions are hidden from the ring when LibreOffice is not installed, so no
 broken output is advertised. Install it once for free:
@@ -59,11 +71,15 @@ broken output is advertised. Install it once for free:
 brew install --cask libreoffice
 ```
 
-**Font fidelity:** conversions run LibreOffice with a fontconfig that exposes all system
-fonts and maps common Word fonts to metric-compatible faces (Calibri→Carlito,
-Cambria→Caladea, Aptos→Liberation Sans, Times New Roman→Liberation Serif, …). If a
-document references a font that is not installed and has no known substitute, the app
-reports the substituted fonts after conversion instead of silently changing typography.
+**Fonts:** QuickCast reads the fonts referenced by Office documents and resolves missing
+ones automatically: embedded fonts are extracted (installed only when the font's OS/2
+embedding flags permit it), and missing open-source fonts are downloaded from Google Fonts
+(OFL/Apache/UFL) with all available weights and styles into `~/Library/Fonts`. Proprietary
+originals that cannot be legally downloaded (Aptos, Segoe UI, Consolas, …) are replaced by
+the closest open-source family (e.g. Inter, Source Code Pro) and the exact limitation is
+reported after conversion. Fontconfig and LibreOffice are refreshed, and a failed
+conversion is retried once after fonts are installed. Generated PDFs embed the used fonts
+(LibreOffice default).
 
 **Image fidelity:** format conversion preserves EXIF/GPS/ICC metadata, orientation, alpha
 (where the target supports it) and aspect ratio. Conversions never resize or crop.
@@ -71,17 +87,31 @@ reports the substituted fonts after conversion instead of silently changing typo
 **Lossy targets:** formats that cannot represent all source information (TXT, CSV, GIF,
 raster PDF pages) show an explicit note about what was not preserved.
 
+**Media settings:** Settings → Media Conversion exposes video codec (H.264/HEVC/VP9),
+video bitrate, maximum resolution, audio codec (AAC/MP3/Opus/Vorbis/FLAC/PCM), audio
+bitrate and sample rate. Conversions always transcode with FFmpeg (no container renaming);
+outputs are validated with ffprobe in the test suite.
+
 ## Requirements & permissions
 
 - macOS 14 or later, Apple Silicon.
 - **LibreOffice** (free) — required for layout-preserving Office document conversions
   (`brew install --cask libreoffice`).
+- **FFmpeg** (free) — required for the full audio/video codec matrix, WebP output and GIF
+  creation (`brew install ffmpeg`).
+- **whisper.cpp** (free) — required for local audio/video transcription
+  (`brew install whisper-cpp`). The GGML base model is downloaded automatically on first
+  use (~148 MB).
+- **7-Zip** and/or **unar** (free, optional) — for 7Z/RAR archive extraction
+  (`brew install sevenzip unar`).
 - **Accessibility** — required for Option-drag detection and keyboard navigation.
 - **Desktop / Documents / Downloads** — macOS asks when QuickCast processes files in
   those folders (requested on first launch). Full Disk Access is optional and can be
   granted manually.
 
-QuickCast uses no other permissions and never touches the network.
+QuickCast requests no other permissions. Files are never uploaded; network access is used
+only for on-demand downloads of open-source fonts (Google Fonts) and the local speech model
+(Hugging Face), and can be avoided by using already-installed fonts/models.
 
 ## Build & install
 
@@ -106,4 +136,6 @@ Accessibility when prompted. For code signing / notarization, see `docs/ROADMAP.
 ## Privacy
 
 All processing is local and non-destructive: outputs are written as new files next to
-the source, and originals are never overwritten.
+the source, and originals are never overwritten. Nothing is uploaded. The only network
+requests are explicit, on-demand downloads of open-source fonts (Google Fonts) and the
+local Whisper model (Hugging Face).
