@@ -15,25 +15,38 @@ public enum RingKind: Sendable {
     }
 }
 
-/// Every action the application can perform. Only actions with a real,
-/// implemented handler appear in the rings; the rest are added as they land.
+/// Every action the application can perform. Each case maps to a real, implemented
+/// handler in `ActionDispatcher`.
 public enum ActionKind: String, Codable, CaseIterable, Sendable {
     // File operations
-    case copyPath
-    case revealInFinder
-    case openFile
-    case showInfo
+    case copyPath, revealInFinder, openFile, showInfo
+    case fileMove, fileCopy, fileRename, fileDuplicate
+    case fileZip, fileUnzip, fileOrganize
+    case fileShelf, airdrop
 
-    // Image operations (seed set)
-    case convertToPNG
-    case convertToJPEG
+    // Image
+    case convertToJPEG, convertToPNG, convertToHEIC, convertToWebP
+    case compressImage, resizeImage, cropImage
+    case removeBackground, replaceBackground, addShadow
+    case blurFaces, readQR, makeCollage, imageMetadata
 
-    // Quick Tools (seed set)
-    case keepAwake
-    case pickColor
-    case toggleDarkMode
-    case lockScreen
-    case screenshot
+    // PDF
+    case pdfMerge, pdfSplit, pdfReorder, pdfDeletePages, pdfRotate
+    case pdfCompress, pdfPageNumbers, pdfSign, pdfFillForm, pdfEncrypt
+    case pdfToImages, pdfFromImages, pdfExtractText, pdfOCR
+
+    // Video
+    case videoConvertMP4, videoConvertMOV, videoCompress, videoTrim
+    case videoSplit, videoMerge, videoSpeed, videoExtractAudio
+    case videoRemoveAudio, videoFrames, videoGIF
+
+    // Audio
+    case audioConvertM4A, audioConvertWAV, audioConvertAIFF
+    case audioTrim, audioSplit, audioMerge, audioSpeed, audioExtract
+
+    // Quick tools
+    case keepAwake, pickColor, toggleDarkMode, lockScreen, screenshot, mute
+    case emojiPicker, missionControl, focusMode, cleanKeyboard, clipboardHistory
 }
 
 /// A single selectable entry in a ring.

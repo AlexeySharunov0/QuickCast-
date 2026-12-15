@@ -26,6 +26,24 @@ enum SystemActions {
         )
     }
 
+    /// Toggles system output mute via AppleScript (requires Automation permission).
+    static func toggleMute() throws {
+        try runAppleScript("set volume output muted not (output muted of (get volume settings))")
+    }
+
+    /// Triggers Mission Control with the F3 key (best-effort; requires Accessibility).
+    static func missionControl() throws {
+        try runAppleScript("tell application \"System Events\" to key code 160")
+    }
+
+    /// Opens Focus settings. macOS has no public API to toggle a Focus mode directly;
+    /// a user-defined Shortcut is the closest programmatic alternative.
+    static func openFocusSettings() {
+        let url = URL(string: "x-apple.systempreferences:com.apple.Focus-Settings.extension")
+            ?? URL(string: "x-apple.systempreferences:com.apple.preference.focus")
+        if let url { NSWorkspace.shared.open(url) }
+    }
+
     static func captureScreenshotToClipboard() throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")

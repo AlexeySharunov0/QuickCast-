@@ -41,6 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         startMonitorIfPermitted(announce: false)
         startPermissionWatcher()
         PermissionManager.ensureAccessibilityIfNeeded()
+        ClipboardController.shared.start()
 
         if !UserDefaults.standard.bool(forKey: Self.welcomedKey) {
             UserDefaults.standard.set(true, forKey: Self.welcomedKey)
