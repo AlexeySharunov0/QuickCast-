@@ -134,6 +134,13 @@ public enum ImageProcessingService {
 
     // MARK: - Conversion
 
+    /// Whether ImageIO on this Mac can *encode* the given format (WebP is decode-only
+    /// on some macOS versions; ConversionEngine then routes through FFmpeg).
+    public static func canEncode(_ format: OutputImageFormat) -> Bool {
+        let identifiers = (CGImageDestinationCopyTypeIdentifiers() as NSArray).compactMap { $0 as? String }
+        return identifiers.contains(format.uniformType.identifier)
+    }
+
     /// Converts one or more images to the target format, writing new files.
     ///
     /// Uses `CGImageDestinationAddImageFromSource` so the source's metadata (EXIF, GPS,
@@ -143,6 +150,9 @@ public enum ImageProcessingService {
         guard !urls.isEmpty else { throw ProcessingError.noInput }
         return try urls.map { url in
             let source = try Codec.makeSource(url)
+            if !canEncode(format), MediaConversionService.canEncodeImage(format) {
+                return try MediaConversionService.convertImage(url, to: format)
+            }
             let output = Codec.uniqueURL(for: url, format: format)
             guard let destination = CGImageDestinationCreateWithURL(
                 output as CFURL, format.uniformType.identifier as CFString, 1, nil

@@ -5,6 +5,7 @@ public enum ConversionBackend: String, Sendable {
     case imageIO
     case pdfKit
     case avFoundation
+    case ffmpeg
     case libreOffice
     case textutil
     case coreText
@@ -22,8 +23,8 @@ public enum ConversionBackend: String, Sendable {
 public enum ConversionEngine {
 
     static let imageTargets: [FileFormat] = [.jpeg, .png, .heic, .webp, .gif, .tiff, .bmp, .pdf]
-    static let audioTargets: [FileFormat] = [.m4a, .wav, .aiff, .caf]
-    static let videoTargets: [FileFormat] = [.mp4, .mov, .gif, .m4a]
+    static let audioTargets: [FileFormat] = MediaConversionService.audioTargets
+    static let videoTargets: [FileFormat] = MediaConversionService.videoTargets + [.gif] + MediaConversionService.audioTargets
     static let pdfTargets: [FileFormat] = [.txt, .png, .jpeg]
 
     /// Returns the formats `format` can be converted to with currently installed engines.
@@ -78,15 +79,33 @@ public enum ConversionEngine {
         switch sourceCategory {
         case .image:
             guard FileFormatRegistry.isImageIODecodable(source) else { return .none }
-            if targetCategory == .image, !isSameFormat(source, target) { return .imageIO }
+            if targetCategory == .image, !isSameFormat(source, target) {
+                guard let outputFormat = OutputImageFormat(fileFormat: target) else { return .none }
+                if ImageProcessingService.canEncode(outputFormat) { return .imageIO }
+                if MediaConversionService.canEncodeImage(outputFormat) { return .ffmpeg }
+                return .none
+            }
             if target == .pdf { return .pdfKit }
             return .none
         case .audio:
-            return targetCategory == .audio && !isSameFormat(source, target) ? .avFoundation : .none
+            if targetCategory == .audio, !isSameFormat(source, target) {
+                if MediaConversionService.isAvailable { return .ffmpeg }
+                if AudioOutputFormat(fileFormat: target) != nil { return .avFoundation }
+            }
+            return .none
         case .video:
-            if targetCategory == .video && !isSameFormat(source, target) { return .avFoundation }
-            if target == .gif { return .avFoundation }
-            if targetCategory == .audio { return .avFoundation }
+            if targetCategory == .video, !isSameFormat(source, target) {
+                if MediaConversionService.isAvailable { return .ffmpeg }
+                if target == .mp4 || target == .mov { return .avFoundation }
+                return .none
+            }
+            if target == .gif {
+                return MediaConversionService.isAvailable ? .ffmpeg : .avFoundation
+            }
+            if targetCategory == .audio, !isSameFormat(source, target) {
+                if MediaConversionService.isAvailable { return .ffmpeg }
+                if target == .m4a { return .avFoundation }
+            }
             return .none
         case .pdf:
             if targetCategory == .image { return .pdfKit }
@@ -165,7 +184,13 @@ public enum ConversionEngine {
             guard let outputFormat = OutputImageFormat(fileFormat: target) else {
                 throw ProcessingError.unsupported("Converting to \(target.displayName) is not supported.")
             }
-            return try ImageProcessingService.convert([url], to: outputFormat)[0]
+            if ImageProcessingService.canEncode(outputFormat) {
+                return try ImageProcessingService.convert([url], to: outputFormat)[0]
+            }
+            if MediaConversionService.canEncodeImage(outputFormat) {
+                return try MediaConversionService.convertImage(url, to: outputFormat)
+            }
+            throw ProcessingError.unsupported("Writing \(target.displayName) is not supported on this Mac.")
         }
         // Image → PDF
         if sourceCategory == .image, target == .pdf {
@@ -176,31 +201,54 @@ public enum ConversionEngine {
             let format: OutputImageFormat = target == .jpeg ? .jpeg : .png
             return try PDFProcessingService.toImages(url, format: format)[0]
         }
-        // PDF → text
+        // PDF → text (OCR fallback for scanned PDFs)
         if source == .pdf, target == .txt {
-            let text = try PDFProcessingService.extractText(url)
+            let text = try TextExtractionService.extract(from: url, format: .pdf).text
             let output = DocumentConversionService.uniqueOutputURL(for: url, ext: "txt")
             try text.write(to: output, atomically: true, encoding: .utf8)
             return output
         }
         // Audio → audio
         if sourceCategory == .audio, targetCategory == .audio {
+            if MediaConversionService.isAvailable {
+                return try MediaConversionService.convertAudio(url, to: target, settings: SettingsStore.shared.mediaSettings)
+            }
             guard let outputFormat = AudioOutputFormat(fileFormat: target) else {
-                throw ProcessingError.unsupported("Converting to \(target.displayName) is not supported.")
+                throw ProcessingError.unsupported("Converting to \(target.displayName) requires FFmpeg. Install it with: brew install ffmpeg")
             }
             return try AudioProcessingService.convert(url, to: outputFormat)
         }
         // Video → video
         if sourceCategory == .video, targetCategory == .video {
+            if MediaConversionService.isAvailable {
+                return try MediaConversionService.convertVideo(url, to: target, settings: SettingsStore.shared.mediaSettings)
+            }
             return try VideoProcessingService.convert(url, to: target == .mov ? .mov : .mp4)
         }
         // Video → GIF
         if sourceCategory == .video, target == .gif {
+            if MediaConversionService.isAvailable {
+                return try MediaConversionService.videoToGIF(url, settings: SettingsStore.shared.mediaSettings)
+            }
             return try VideoProcessingService.toGIF(url)
         }
         // Video → audio (extract)
         if sourceCategory == .video, targetCategory == .audio {
+            if MediaConversionService.isAvailable {
+                return try MediaConversionService.convertAudio(url, to: target, settings: SettingsStore.shared.mediaSettings)
+            }
+            guard target == .m4a else {
+                throw ProcessingError.unsupported("Converting video to \(target.displayName) requires FFmpeg. Install it with: brew install ffmpeg")
+            }
             return try VideoProcessingService.extractAudio(url)
+        }
+        // Document → TXT uses the universal text-extraction engine (tables, notes,
+        // headers/footers, shapes) rather than a lossy plain-text export.
+        if sourceCategory == .document, target == .txt, source != .txt, source != .md {
+            let text = try TextExtractionService.extract(from: url, format: source).text
+            let output = DocumentConversionService.uniqueOutputURL(for: url, ext: "txt")
+            try text.write(to: output, atomically: true, encoding: .utf8)
+            return output
         }
         // Document → anything (routed to LibreOffice / textutil / CoreText internally)
         if sourceCategory == .document {

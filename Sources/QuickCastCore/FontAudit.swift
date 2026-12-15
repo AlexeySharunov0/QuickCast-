@@ -32,7 +32,7 @@ public enum FontAudit {
         let installed = installedFamilies()
         var aliases = knownAliases
         for alias in FontConfigBuilder.aliases where aliases[alias.source] == nil {
-            aliases[alias.source] = alias.target
+            aliases[alias.source] = alias.targets.first ?? alias.source
         }
         var result: [FontSubstitution] = []
         for name in referenced {

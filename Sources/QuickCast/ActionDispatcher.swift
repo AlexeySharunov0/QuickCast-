@@ -30,21 +30,30 @@ final class ActionDispatcher {
 
         toast.showProgress("Converting…")
         defer { toast.hideProgress() }
-        let result = try await runOffloaded { () -> ([URL], [FontSubstitution]) in
+        let result = try await runOffloaded { () -> ([URL], [FontResolutionReport]) in
+            var reports: [FontResolutionReport] = []
             let outputs = try files.map { url -> URL in
                 let source = FileTypeDetector.specificFormat(of: url)
+                if FileFormatRegistry.category(source) == .document {
+                    reports.append(FontManager.resolveFonts(for: url, install: SettingsStore.shared.automaticallyInstallFonts))
+                }
                 return try ConversionEngine.convert(url, from: source, to: target)
             }
-            let fonts = files.flatMap { FontAudit.substitutions(in: $0) }
-            return (outputs, fonts)
+            return (outputs, reports)
         }
 
-        if !result.1.isEmpty {
-            let list = result.1
-                .map { sub in sub.substitute.map { "\(sub.source) → \($0)" } ?? "\(sub.source) (generic substitute)" }
-                .joined(separator: ", ")
-            notes.insert("Fonts not installed — visually matched substitutes used: \(list)")
+        let reports = result.1
+        let installedPairs = reports.flatMap { $0.installed }.sorted { $0.key < $1.key }
+        if !installedPairs.isEmpty {
+            let list = installedPairs.map { "\($0.key) → \($0.value)" }.joined(separator: ", ")
+            notes.insert("Resolved missing fonts: \(list)")
         }
+        let embeddedFonts = Set(reports.flatMap { $0.embeddedInstalled + $0.embeddedForRendering }).sorted()
+        if !embeddedFonts.isEmpty {
+            notes.insert("Used fonts embedded in the document: \(embeddedFonts.joined(separator: ", "))")
+        }
+        for limitation in Set(reports.flatMap { $0.limitations }).sorted() { notes.insert(limitation) }
+        for warning in Set(reports.flatMap { $0.warnings }).sorted() { notes.insert("Font warning: \(warning)") }
         revealAndToast(result.0, message: "Converted to \(target.displayName)")
 
         if !notes.isEmpty {
@@ -60,6 +69,7 @@ final class ActionDispatcher {
             switch action {
             // MARK: Custom file utilities (Finder built-ins are intentionally omitted)
             case .convert: break // handled by perform(item:)
+            case .extractText: try await extractAllText(files)
             case .fileOrganize: try await organizeFiles(files)
             case .fileShelf:
                 FileShelf.shared.add(files)
@@ -181,6 +191,21 @@ final class ActionDispatcher {
     }
 
     // MARK: - File actions
+
+    private func extractAllText(_ files: [URL]) async throws {
+        guard !files.isEmpty else { return }
+        toast.showProgress("Extracting text…")
+        defer { toast.hideProgress() }
+        let result = try await runOffloaded { TextExtractionService.extractBatch(files) }
+        if !result.outputs.isEmpty {
+            revealAndToast(result.outputs, message: "Text extracted")
+        }
+        if !result.failures.isEmpty {
+            Prompts.showMessage("Some files could not be extracted", text: result.failures.joined(separator: "\n"))
+        } else if result.outputs.isEmpty {
+            toast.show("No text was extracted")
+        }
+    }
 
     private func organizeFiles(_ files: [URL]) async throws {
         guard let dir = Prompts.chooseDirectory() else { return }

@@ -21,6 +21,8 @@ public enum ActionKind: String, Codable, CaseIterable, Sendable {
     /// Dynamic "convert to a detected target format" action; the target lives on
     /// ``RingItem/convertTarget``.
     case convert
+    /// Universal text extraction (documents, PDF/OCR, images, audio/video, archives…).
+    case extractText
 
     // Custom file utilities (Finder built-ins are intentionally omitted)
     case fileOrganize, fileShelf, undoFile

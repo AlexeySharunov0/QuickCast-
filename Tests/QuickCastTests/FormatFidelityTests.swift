@@ -104,10 +104,10 @@ final class FormatFidelityTests: XCTestCase {
         let pdf = try ConversionEngine.convert(docx, from: .docx, to: .pdf)
         let fonts = embeddedFontNames(pdf)
 
-        // Aptos (not installed) must map to a sans family with real bold/italic faces.
-        XCTAssertTrue(fonts.contains { $0.localizedCaseInsensitiveContains("LiberationSans-Bold") }, "Aptos bold face missing: \(fonts)")
-        XCTAssertTrue(fonts.contains { $0.localizedCaseInsensitiveContains("LiberationSans-Italic") }, "Aptos italic face missing: \(fonts)")
-        XCTAssertTrue(fonts.contains { $0.localizedCaseInsensitiveContains("LiberationSans-BoldItalic") }, "Aptos bold-italic face missing: \(fonts)")
+        // Aptos (proprietary) is replaced by the installed open-source Inter family with real bold/italic faces.
+        XCTAssertTrue(fonts.contains { $0.localizedCaseInsensitiveContains("Inter-Bold") }, "Aptos bold face missing: \(fonts)")
+        XCTAssertTrue(fonts.contains { $0.localizedCaseInsensitiveContains("Inter-Italic") }, "Aptos italic face missing: \(fonts)")
+        XCTAssertTrue(fonts.contains { $0.localizedCaseInsensitiveContains("Inter-BoldItalic") }, "Aptos bold-italic face missing: \(fonts)")
         // Georgia exists on macOS and should be used directly.
         XCTAssertTrue(fonts.contains { $0.localizedCaseInsensitiveContains("Georgia-Bold") }, "Georgia bold missing: \(fonts)")
         // Calibri → metric-compatible Carlito with a real bold-italic face.
@@ -152,8 +152,8 @@ final class FormatFidelityTests: XCTestCase {
     func testFontAuditReportsMissingFonts() throws {
         let docx = try makeFormattedDOCX()
         let substitutions = FontAudit.substitutions(in: docx)
-        XCTAssertTrue(substitutions.contains { $0.source == "Aptos" && $0.substitute == "Liberation Sans" },
-                      "Aptos should be reported with its metric substitute: \(substitutions)")
+        XCTAssertTrue(substitutions.contains { $0.source == "Aptos" && $0.substitute == "Inter" },
+                      "Aptos should be reported with its open-source substitute: \(substitutions)")
         XCTAssertTrue(substitutions.contains { $0.source == "Calibri" && $0.substitute == "Carlito" },
                       "Calibri should be reported with Carlito: \(substitutions)")
     }

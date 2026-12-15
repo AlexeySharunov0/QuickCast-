@@ -31,12 +31,23 @@ public enum RingBuilder {
 
         // Static, non-conversion actions for the category.
         for spec in ActionCatalog.specs(for: category) where !dynamicConversionKinds.contains(spec.kind) {
-            if SettingsStore.shared.isEnabled(spec.kind) {
+            if SettingsStore.shared.isEnabled(spec.kind), isAvailable(spec.kind, for: formats) {
                 items.append(RingItem(title: spec.title, symbol: spec.symbol, action: spec.kind))
             }
         }
 
         return RingDefinition(kind: .context(category), items: items)
+    }
+
+    /// Hides static actions whose engine is not available or that do not support the
+    /// selected file formats, so the ring never advertises a non-working operation.
+    static func isAvailable(_ kind: ActionKind, for formats: [FileFormat]) -> Bool {
+        switch kind {
+        case .extractText:
+            return formats.allSatisfy { TextExtractionService.isAvailable(for: $0) }
+        default:
+            return true
+        }
     }
 
     static func category(for formats: [FileFormat]) -> FileType {

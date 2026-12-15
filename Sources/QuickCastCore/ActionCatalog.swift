@@ -35,6 +35,9 @@ public enum ActionCatalog {
         ActionSpec(.fileShelf, "Add to Shelf", symbol: "tray", scope: .genericFile),
         ActionSpec(.undoFile, "Undo Organize", symbol: "arrow.uturn.backward", scope: .genericFile),
 
+        // Every file ring
+        ActionSpec(.extractText, "Extract Text", symbol: "text.quote", scope: .everyFile),
+
         // Image ring
         ActionSpec(.compressImage, "Compress", symbol: "arrow.down.right.and.arrow.up.left", scope: .file(.image)),
         ActionSpec(.resizeImage, "Resize", symbol: "arrow.up.left.and.arrow.down.right", scope: .file(.image)),
@@ -60,7 +63,6 @@ public enum ActionCatalog {
         ActionSpec(.pdfSign, "Sign PDF", symbol: "signature", scope: .file(.pdf)),
         ActionSpec(.pdfFillForm, "Fill Form", symbol: "checklist", scope: .file(.pdf)),
         ActionSpec(.pdfEncrypt, "Protect with Password", symbol: "lock", scope: .file(.pdf)),
-        ActionSpec(.pdfExtractText, "Extract Text", symbol: "text.quote", scope: .file(.pdf)),
         ActionSpec(.pdfOCR, "OCR Scanned PDF", symbol: "text.viewfinder", scope: .file(.pdf)),
 
         // Video ring
@@ -87,10 +89,11 @@ public enum ActionCatalog {
     /// The curated default set of enabled actions (raw values).
     public static let defaultEnabled: Set<String> = Set([
         ActionKind.fileOrganize.rawValue, ActionKind.fileShelf.rawValue, ActionKind.undoFile.rawValue,
+        ActionKind.extractText.rawValue,
         ActionKind.compressImage.rawValue, ActionKind.resizeImage.rawValue, ActionKind.cropImage.rawValue,
         ActionKind.removeBackground.rawValue, ActionKind.readQR.rawValue,
         ActionKind.pdfMerge.rawValue, ActionKind.pdfSplit.rawValue, ActionKind.pdfCompress.rawValue,
-        ActionKind.pdfExtractText.rawValue, ActionKind.pdfOCR.rawValue,
+        ActionKind.pdfOCR.rawValue,
         ActionKind.pdfSign.rawValue, ActionKind.pdfRotate.rawValue,
         ActionKind.videoCompress.rawValue, ActionKind.videoTrim.rawValue,
         ActionKind.videoSplit.rawValue, ActionKind.videoMerge.rawValue, ActionKind.videoFrames.rawValue,

@@ -64,6 +64,12 @@ struct SettingsView: View {
                         Text(libreOfficeInstalled ? "Installed" : "Not installed")
                             .foregroundStyle(libreOfficeInstalled ? Color.green : Color.orange)
                     }
+                    HStack {
+                        Text("FFmpeg (audio / video codecs)")
+                        Spacer()
+                        Text(ffmpegInstalled ? "Installed" : "Not installed")
+                            .foregroundStyle(ffmpegInstalled ? Color.green : Color.orange)
+                    }
                     if !libreOfficeInstalled {
                         Text("DOCX/XLSX/PPTX → PDF and other Office conversions need LibreOffice to preserve layout.")
                             .font(.caption)
@@ -78,6 +84,84 @@ struct SettingsView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
+                }
+
+                Section("Fonts") {
+                    Toggle("Automatically install missing fonts", isOn: $settings.automaticallyInstallFonts)
+                    Text("Reads fonts referenced by Office documents, extracts embedded fonts (respecting embedding permissions) and downloads legally redistributable open-source fonts (OFL/Apache) from Google Fonts with all available weights and styles. Proprietary fonts that cannot be legally obtained are replaced by the closest open substitute and reported after conversion.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Section("Transcription") {
+                    Picker("Language", selection: $settings.transcriptionLanguage) {
+                        Text("Auto-detect").tag("auto")
+                        Text("English").tag("en")
+                        Text("Русский").tag("ru")
+                        Text("Deutsch").tag("de")
+                        Text("Français").tag("fr")
+                        Text("Español").tag("es")
+                        Text("Italiano").tag("it")
+                        Text("Português").tag("pt")
+                        Text("Українська").tag("uk")
+                        Text("日本語").tag("ja")
+                        Text("中文").tag("zh")
+                    }
+                    HStack {
+                        Text("Whisper.cpp (local speech)")
+                        Spacer()
+                        Text(whisperInstalled ? "Installed" : "Not installed")
+                            .foregroundStyle(whisperInstalled ? Color.green : Color.orange)
+                    }
+                    if !whisperInstalled {
+                        Text("Install it with: brew install whisper-cpp")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else if !SpeechTranscriptionService.isReady {
+                        Text("The base model is downloaded automatically on first use.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Section("Media Conversion") {
+                    Picker("Video codec", selection: $settings.videoCodec) {
+                        Text("Auto").tag("auto")
+                        Text("H.264").tag("h264")
+                        Text("HEVC").tag("hevc")
+                        Text("VP9 (MKV)").tag("vp9")
+                    }
+                    Stepper(value: $settings.videoBitrateKbps, in: 0...100000, step: 500) {
+                        Text("Video bitrate: \(settings.videoBitrateKbps == 0 ? "Auto" : "\(settings.videoBitrateKbps) kbps")")
+                    }
+                    Picker("Max resolution", selection: $settings.videoMaxHeight) {
+                        Text("Original").tag(0)
+                        Text("2160p (4K)").tag(2160)
+                        Text("1440p").tag(1440)
+                        Text("1080p").tag(1080)
+                        Text("720p").tag(720)
+                        Text("480p").tag(480)
+                    }
+                    Picker("Audio codec", selection: $settings.audioCodec) {
+                        Text("Auto").tag("auto")
+                        Text("AAC").tag("aac")
+                        Text("MP3").tag("mp3")
+                        Text("Opus").tag("opus")
+                        Text("Vorbis").tag("vorbis")
+                        Text("FLAC").tag("flac")
+                        Text("PCM").tag("pcm")
+                    }
+                    Stepper(value: $settings.audioBitrateKbps, in: 32...512, step: 32) {
+                        Text("Audio bitrate: \(settings.audioBitrateKbps) kbps")
+                    }
+                    Picker("Sample rate", selection: $settings.audioSampleRate) {
+                        Text("Original").tag(0)
+                        Text("48 kHz").tag(48000)
+                        Text("44.1 kHz").tag(44100)
+                    }
+                    Text("Applied to FFmpeg conversions and audio extraction. Bitrate is ignored for lossless PCM/FLAC targets.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
 
                 Section("Permissions") {
@@ -117,6 +201,14 @@ struct SettingsView: View {
 
     private var libreOfficeInstalled: Bool {
         DocumentConversionService.locateLibreOffice() != nil
+    }
+
+    private var ffmpegInstalled: Bool {
+        FFmpegSupport.isAvailable
+    }
+
+    private var whisperInstalled: Bool {
+        SpeechTranscriptionService.isAvailable
     }
 
     private var actionGroups: [(name: String, specs: [ActionSpec])] {
