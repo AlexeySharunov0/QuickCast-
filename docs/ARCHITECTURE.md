@@ -25,8 +25,8 @@ QuickCast (SwiftPM package)
 - `RingGeometry` — segment/angle math and hit-testing.
 - `Appearance` — theme, ring style, and hotkey presets.
 - `SettingsStore` — `UserDefaults`-backed preferences (theme, accent, ring style, enabled
-  actions, hotkey, launch-at-login, font installation, transcription language, and media
-  conversion codec/bitrate/resolution/sample-rate settings).
+  actions, hotkey, launch-at-login, transcription language, and media conversion
+  codec/bitrate/resolution/sample-rate settings).
 - `ImageProcessingService` — ImageIO/CoreImage/Vision: conversion, compression, resize,
   crop, batch, QR, metadata, face blur, redaction, subject-mask background removal,
   shadows, collages, annotations. Encoding formats ImageIO lacks (WebP) fall back to
@@ -44,10 +44,17 @@ QuickCast (SwiftPM package)
   (ZIP/TAR/GZ/BZ2/XZ/ZST/7Z/RAR), and recursive handling of nested archives.
 - `SpeechTranscriptionService` — local whisper.cpp (`whisper-cli`) transcription with a
   GGML model in Application Support, plus OCR of sampled video frames.
-- `FontManager` / `FontAudit` / `FontConfigBuilder` — detects referenced fonts, extracts
-  embedded fonts (OS/2 fsType aware), downloads OFL/Apache/UFL families (all weights/styles)
-  from Google Fonts, installs into `~/Library/Fonts`, refreshes fontconfig/CoreText, writes
-  the LibreOffice fontconfig (system fonts + open substitutes) and reports limitations.
+- `FontManager` / `FontPreflight` / `FontAudit` / `FontConfigBuilder` — detects referenced
+  fonts (including legacy DOC/XLS/PPT via LibreOffice-converted OOXML), extracts embedded
+  fonts (OS/2 fsType aware; used for rendering when permitted), checks legal Google Fonts
+  availability (OFL/Apache/UFL), installs with explicit user permission into
+  `~/Library/Fonts`, refreshes fontconfig/CoreText, writes the LibreOffice fontconfig
+  (system fonts + open substitutes) and reports exact limitations.
+- `FontWarningDialog` — the single compact, non-modal missing-font dialog
+  (`NSScrollView` + `NSTextView` content, fixed button bar, screen-clamped frame, Close /
+  red close button / Escape). `FontWarningPresenter` serialises presentations so only one
+  dialog can exist at a time. Every layout-preserving document conversion in
+  `ActionDispatcher` runs the font preflight before invoking `ConversionEngine`.
 - `ConversionEngine` — selects the engine per (source, target) pair and filters advertised
   targets by engine availability.
 - `DocumentConversionService` / `BuiltInTextPDF` — LibreOffice-headless Office conversions,

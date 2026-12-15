@@ -30,10 +30,6 @@ public final class SettingsStore: ObservableObject {
 
     // MARK: - Fonts, transcription & media conversion settings
 
-    /// Download and install legally available substitutes for missing document fonts.
-    @Published public var automaticallyInstallFonts: Bool {
-        didSet { defaults.set(automaticallyInstallFonts, forKey: Keys.automaticallyInstallFonts) }
-    }
     /// "auto" or a whisper language code (en, ru, de, …).
     @Published public var transcriptionLanguage: String {
         didSet { defaults.set(transcriptionLanguage, forKey: Keys.transcriptionLanguage) }
@@ -84,7 +80,6 @@ public final class SettingsStore: ObservableObject {
         static let revealOnConvert = "quickcast.revealOnConvert"
         static let enabledActions = "quickcast.enabledActions"
         static let hotKey = "quickcast.hotKey"
-        static let automaticallyInstallFonts = "quickcast.automaticallyInstallFonts"
         static let transcriptionLanguage = "quickcast.transcriptionLanguage"
         static let videoCodec = "quickcast.videoCodec"
         static let videoBitrateKbps = "quickcast.videoBitrateKbps"
@@ -103,7 +98,6 @@ public final class SettingsStore: ObservableObject {
             Keys.accentColorHex: "#0A84FF",
             Keys.launchAtLogin: false,
             Keys.revealOnConvert: true,
-            Keys.automaticallyInstallFonts: true,
             Keys.transcriptionLanguage: "auto",
             Keys.videoCodec: "auto",
             Keys.videoBitrateKbps: 0,
@@ -129,7 +123,6 @@ public final class SettingsStore: ObservableObject {
             enabledActions = ActionCatalog.defaultEnabled
         }
         hotKey = HotKeyPreset(rawValue: defaults.string(forKey: Keys.hotKey) ?? "") ?? .slash
-        automaticallyInstallFonts = defaults.bool(forKey: Keys.automaticallyInstallFonts)
         transcriptionLanguage = defaults.string(forKey: Keys.transcriptionLanguage) ?? "auto"
         videoCodec = defaults.string(forKey: Keys.videoCodec) ?? "auto"
         videoBitrateKbps = defaults.integer(forKey: Keys.videoBitrateKbps)

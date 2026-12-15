@@ -20,6 +20,20 @@ final class FormatFidelityTests: XCTestCase {
 
     private var hasLibreOffice: Bool { DocumentConversionService.locateLibreOffice() != nil }
 
+    private func networkAvailable() -> Bool {
+        let result = try? FFmpegSupport.run(URL(fileURLWithPath: "/usr/bin/curl"), arguments: [
+            "-sI", "--max-time", "8", "https://fonts.googleapis.com/css2?family=Inter",
+        ])
+        return result?.status == 0
+    }
+
+    private func ensureFont(_ family: String) throws {
+        if FontManager.isAvailable(family) { return }
+        try XCTSkipUnless(networkAvailable(), "\(family) is not installed and no network is available")
+        XCTAssertNoThrow(try FontManager.installFamily(family))
+        XCTAssertTrue(FontManager.isAvailable(family))
+    }
+
     // MARK: - Fixture builder
 
     private func makeFormattedDOCX() throws -> URL {
@@ -100,6 +114,7 @@ final class FormatFidelityTests: XCTestCase {
 
     func testFontSubstitutionPreservesBoldAndItalicFaces() throws {
         try XCTSkipUnless(hasLibreOffice, "LibreOffice not installed")
+        try ensureFont("Inter")
         let docx = try makeFormattedDOCX()
         let pdf = try ConversionEngine.convert(docx, from: .docx, to: .pdf)
         let fonts = embeddedFontNames(pdf)

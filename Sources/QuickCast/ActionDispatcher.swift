@@ -28,33 +28,27 @@ final class ActionDispatcher {
         let sourceFormats = files.map { FileTypeDetector.specificFormat(of: $0) }
         var notes = Set(sourceFormats.flatMap { ConversionEngine.limitations(from: $0, to: target) })
 
-        toast.showProgress("Converting…")
-        defer { toast.hideProgress() }
-        let result = try await runOffloaded { () -> ([URL], [FontResolutionReport]) in
-            var reports: [FontResolutionReport] = []
-            let outputs = try files.map { url -> URL in
-                let source = FileTypeDetector.specificFormat(of: url)
-                if FileFormatRegistry.category(source) == .document {
-                    reports.append(FontManager.resolveFonts(for: url, install: SettingsStore.shared.automaticallyInstallFonts))
-                }
-                return try ConversionEngine.convert(url, from: source, to: target)
-            }
-            return (outputs, reports)
+        // Font preflight for every layout-preserving document conversion. The user must
+        // explicitly accept missing fonts, review substitutions, or install legally
+        // available fonts from the new warning dialog before conversion starts.
+        let fontDocuments = zip(files, sourceFormats).compactMap { url, source -> URL? in
+            guard FileFormatRegistry.category(source) == .document,
+                  FontPreflightPolicy.requiresFontCheck(from: source, to: target) else { return nil }
+            return url
+        }
+        if !fontDocuments.isEmpty, !(await confirmFonts(for: fontDocuments)) {
+            return
         }
 
-        let reports = result.1
-        let installedPairs = reports.flatMap { $0.installed }.sorted { $0.key < $1.key }
-        if !installedPairs.isEmpty {
-            let list = installedPairs.map { "\($0.key) → \($0.value)" }.joined(separator: ", ")
-            notes.insert("Resolved missing fonts: \(list)")
+        toast.showProgress("Converting…")
+        defer { toast.hideProgress() }
+        let outputs = try await runOffloaded {
+            try files.map { url in
+                let source = FileTypeDetector.specificFormat(of: url)
+                return try ConversionEngine.convert(url, from: source, to: target)
+            }
         }
-        let embeddedFonts = Set(reports.flatMap { $0.embeddedInstalled + $0.embeddedForRendering }).sorted()
-        if !embeddedFonts.isEmpty {
-            notes.insert("Used fonts embedded in the document: \(embeddedFonts.joined(separator: ", "))")
-        }
-        for limitation in Set(reports.flatMap { $0.limitations }).sorted() { notes.insert(limitation) }
-        for warning in Set(reports.flatMap { $0.warnings }).sorted() { notes.insert("Font warning: \(warning)") }
-        revealAndToast(result.0, message: "Converted to \(target.displayName)")
+        revealAndToast(outputs, message: "Converted to \(target.displayName)")
 
         if !notes.isEmpty {
             Prompts.showMessage(
@@ -62,6 +56,21 @@ final class ActionDispatcher {
                 text: notes.sorted().map { "• \($0)" }.joined(separator: "\n")
             )
         }
+    }
+
+    private func confirmFonts(for documents: [URL]) async -> Bool {
+        let report = (try? await runOffloaded { FontManager.preflightFonts(for: documents) }) ?? FontPreflightReport()
+        guard report.hasMissing else { return true }
+        let decision = await FontWarningPresenter.present(
+            report: report,
+            install: { current in
+                try await self.runOffloaded { FontManager.installAvailableFonts(for: current) }
+            },
+            recheck: {
+                try await self.runOffloaded { FontManager.preflightFonts(for: documents) }
+            }
+        )
+        return decision == .proceed
     }
 
     func perform(_ action: ActionKind, files: [URL]) async {
@@ -76,8 +85,8 @@ final class ActionDispatcher {
                 FileShelf.shared.toggleWindow()
                 toast.show("Added \(files.count) item\(files.count == 1 ? "" : "s") to Shelf")
             case .undoFile: try await undoFileOperation()
-            case .documentToPDF: try await processFiles(files, message: "Converted to PDF") { try DocumentConversionService.convertToPDF($0) }
-            case .documentToTXT: try await processFiles(files, message: "Converted to text") { try DocumentConversionService.convertToTXT($0) }
+            case .documentToPDF: try await convert(files: files, to: .pdf)
+            case .documentToTXT: try await convert(files: files, to: .txt)
 
             // MARK: Image
             case .convertToJPEG: try await convertImages(files, to: .jpeg)

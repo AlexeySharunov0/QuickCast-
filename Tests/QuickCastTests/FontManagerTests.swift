@@ -1,4 +1,5 @@
 import XCTest
+import PDFKit
 @testable import QuickCastCore
 
 final class FontManagerTests: XCTestCase {
@@ -12,6 +13,28 @@ final class FontManagerTests: XCTestCase {
 
     override func tearDownWithError() throws {
         try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    private var fixturesDir: URL {
+        URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Fixtures", isDirectory: true)
+    }
+
+    private func fixtureCopy(_ name: String) throws -> URL {
+        let source = fixturesDir.appendingPathComponent(name)
+        guard FileManager.default.fileExists(atPath: source.path) else { throw XCTSkip("Missing fixture \(name)") }
+        let copy = tempDir.appendingPathComponent(name)
+        try FileManager.default.copyItem(at: source, to: copy)
+        return copy
+    }
+
+    private func ensureFont(_ family: String) throws {
+        if FontManager.isAvailable(family) { return }
+        try XCTSkipUnless(networkAvailable(), "\(family) is not installed and no network is available")
+        _ = try FontManager.installFamily(family)
+        XCTAssertTrue(FontManager.isAvailable(family))
     }
 
     private func networkAvailable() -> Bool {
@@ -88,8 +111,10 @@ final class FontManagerTests: XCTestCase {
         let family = "Lora"
         if !FontManager.isAvailable(family) {
             let docx = try makeDOCX(font: family, text: "Lora font sample")
-            let report = FontManager.resolveFonts(for: docx, install: true)
-            XCTAssertEqual(report.installed[family], family, "Report: \(report)")
+            let report = FontManager.preflightFonts(for: docx)
+            XCTAssertTrue(report.issues.contains { $0.name == family && $0.isInstallable }, "Report: \(report.issues)")
+            let result = FontManager.installAvailableFonts(for: report)
+            XCTAssertNotNil(result.installedFiles[family], "Install result: \(result)")
         }
         XCTAssertTrue(FontManager.isAvailable(family), "\(family) should be available after installation")
         let files = try FileManager.default.contentsOfDirectory(atPath: FontManager.installDirectory.path)
@@ -103,6 +128,7 @@ final class FontManagerTests: XCTestCase {
     func testLibreOfficeRecognizesInstalledFontAndPDFEmbedsIt() throws {
         try XCTSkipUnless(DocumentConversionService.locateLibreOffice() != nil, "LibreOffice not installed")
         let family = FontManager.isAvailable("Lora") ? "Lora" : "Inter"
+        try ensureFont(family)
         XCTAssertTrue(FontManager.isAvailable(family), "\(family) must be installed first")
         let docx = try makeDOCX(font: family, text: "Embedding check")
         let pdf = try ConversionEngine.convert(docx, from: .docx, to: .pdf)
@@ -112,18 +138,37 @@ final class FontManagerTests: XCTestCase {
         XCTAssertTrue(text.contains("FontFile"), "PDF does not embed font programs")
     }
 
+    func testFontShowcaseUsesExpectedFontFaces() throws {
+        try XCTSkipUnless(DocumentConversionService.locateLibreOffice() != nil, "LibreOffice not installed")
+        try ensureFont("Inter")
+        try ensureFont("Carlito")
+        let fixture = try fixtureCopy("font_showcase.docx")
+        let pdf = try ConversionEngine.convert(fixture, from: .docx, to: .pdf)
+        let fonts = pdfFontNames(pdf)
+        XCTAssertTrue(fonts.contains { $0.localizedCaseInsensitiveContains("Inter") }, "Aptos did not map to Inter: \(fonts)")
+        XCTAssertTrue(fonts.contains { $0.localizedCaseInsensitiveContains("Carlito") }, "Calibri did not map to Carlito: \(fonts)")
+        XCTAssertTrue(fonts.contains { $0.localizedCaseInsensitiveContains("Arial") || $0.localizedCaseInsensitiveContains("LiberationSans") }, "Arial missing: \(fonts)")
+        XCTAssertTrue(fonts.contains { $0.localizedCaseInsensitiveContains("Times") || $0.localizedCaseInsensitiveContains("LiberationSerif") }, "Times New Roman missing: \(fonts)")
+        XCTAssertTrue(fonts.contains { $0.localizedCaseInsensitiveContains("Bold") }, "Bold faces missing: \(fonts)")
+        XCTAssertTrue(fonts.contains { $0.localizedCaseInsensitiveContains("Italic") }, "Italic faces missing: \(fonts)")
+        let document = PDFDocument(url: pdf)
+        XCTAssertNotNil(document)
+        XCTAssertGreaterThanOrEqual(document?.pageCount ?? 0, 2)
+        let text = document?.string ?? ""
+        XCTAssertTrue(text.contains("FONT FIDELITY SHOWCASE"))
+        XCTAssertTrue(text.contains("Two-Column Section"))
+        XCTAssertTrue(text.contains("Special characters"))
+    }
+
     func testProprietaryFontIsReportedAndReplacedWithOpenSubstitute() throws {
         try XCTSkipUnless(DocumentConversionService.locateLibreOffice() != nil, "LibreOffice not installed")
         try XCTSkipUnless(FontManager.isAvailable("Inter") || networkAvailable(), "Inter not obtainable")
         let docx = try makeDOCX(font: "Aptos", text: "Aptos proprietary sample")
-        let report = FontManager.resolveFonts(for: docx, install: true)
-        let combined = (report.limitations + report.warnings).joined(separator: "\n")
-        XCTAssertTrue(combined.contains("Aptos"), "Report should mention Aptos: \(combined)")
-        XCTAssertTrue(combined.lowercased().contains("proprietary") || report.installed["Aptos"] != nil, "Report: \(combined)")
-        if let installed = report.installed["Aptos"] {
-            XCTAssertEqual(installed, "Inter")
-            XCTAssertTrue(FontManager.isAvailable("Inter"))
-        }
+        let report = FontManager.preflightFonts(for: docx)
+        let issue = try XCTUnwrap(report.issues.first { $0.name == "Aptos" }, "Report: \(report.issues)")
+        XCTAssertEqual(issue.proposedSubstitute, "Inter")
+        XCTAssertFalse(issue.originalIsOpenSource)
+        XCTAssertTrue(issue.reason.lowercased().contains("proprietary"), "Reason: \(issue.reason)")
     }
 
     func testParseFontInfo() throws {
@@ -163,8 +208,8 @@ final class FontManagerTests: XCTestCase {
         let extracted = FontManager.extractEmbeddedFonts(from: docx)
         XCTAssertTrue(extracted.contains { ($0.family ?? "").localizedCaseInsensitiveContains("Carlito") },
                       "Embedded fonts: \(extracted.map { $0.family ?? "?" })")
-        let report = FontManager.resolveFonts(for: docx, install: false)
-        XCTAssertFalse(report.embeddedInstalled.isEmpty && report.embeddedForRendering.isEmpty,
-                       "Embedded font should be reported")
+        let report = FontManager.preflightFonts(for: docx)
+        XCTAssertTrue(report.embedded.contains { $0.localizedCaseInsensitiveContains("Carlito") },
+                      "Embedded font should be reported: \(report.embedded)")
     }
 }

@@ -71,15 +71,18 @@ broken output is advertised. Install it once for free:
 brew install --cask libreoffice
 ```
 
-**Fonts:** QuickCast reads the fonts referenced by Office documents and resolves missing
-ones automatically: embedded fonts are extracted (installed only when the font's OS/2
-embedding flags permit it), and missing open-source fonts are downloaded from Google Fonts
-(OFL/Apache/UFL) with all available weights and styles into `~/Library/Fonts`. Proprietary
-originals that cannot be legally downloaded (Aptos, Segoe UI, Consolas, …) are replaced by
-the closest open-source family (e.g. Inter, Source Code Pro) and the exact limitation is
-reported after conversion. Fontconfig and LibreOffice are refreshed, and a failed
-conversion is retried once after fonts are installed. Generated PDFs embed the used fonts
-(LibreOffice default).
+**Fonts:** before every layout-preserving document conversion QuickCast inspects the fonts
+the document uses (OOXML/ODF font tables, RTF/HTML font declarations, and legacy DOC/XLS/PPT
+through LibreOffice-converted OOXML) and identifies embedded fonts. Embedded fonts are used
+for rendering when their OS/2 embedding flags permit it. If fonts are missing, a compact,
+non-modal, scrollable dialog lists each missing font with its exact name, why it is
+unavailable, a proposed replacement and whether a legal install is possible. You can
+install open-source fonts (OFL/Apache/UFL, all available weights/styles) from Google Fonts
+into `~/Library/Fonts` with your permission, review substitutions, retry the conversion, or
+continue with the available fonts after accepting the layout warning — or close the dialog
+to cancel. Proprietary originals (Aptos, Calibri, Segoe UI, Consolas, …) are never
+downloaded or bundled; they are only replaced after the user accepts the warning. Generated
+PDFs embed the used fonts (LibreOffice default).
 
 **Image fidelity:** format conversion preserves EXIF/GPS/ICC metadata, orientation, alpha
 (where the target supports it) and aspect ratio. Conversions never resize or crop.

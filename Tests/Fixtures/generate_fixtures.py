@@ -166,3 +166,167 @@ tb2.text_frame.text = "Second slide content"
 prs.save(os.path.join(OUT, "rich_slides.pptx"))
 
 print("Fixtures written to", OUT)
+
+# --- Font showcase DOCX ---------------------------------------------------
+from docx import Document
+from docx.shared import Pt, Inches, RGBColor
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.enum.section import WD_SECTION
+from docx.oxml.ns import qn
+from docx.oxml import OxmlElement
+
+
+def _set_font(run, name):
+    run.font.name = name
+    rPr = run._element.get_or_add_rPr()
+    rFonts = rPr.get_or_add_rFonts()
+    for attr in ("w:ascii", "w:hAnsi", "w:eastAsia", "w:cs"):
+        rFonts.set(qn(attr), name)
+
+
+def _set_columns(section, number):
+    sectPr = section._sectPr
+    cols = sectPr.find(qn("w:cols"))
+    if cols is None:
+        cols = OxmlElement("w:cols")
+        sectPr.append(cols)
+    cols.set(qn("w:num"), str(number))
+    cols.set(qn("w:space"), "720")
+
+
+fdoc = Document()
+fs = fdoc.sections[0]
+fs.top_margin = fs.bottom_margin = Inches(0.6)
+fs.left_margin = fs.right_margin = Inches(0.7)
+
+header = fs.header.paragraphs[0]
+header.text = ""
+hr = header.add_run("Alexey Sharunov — Font Fidelity Showcase")
+_set_font(hr, "Aptos Display")
+hr.font.size = Pt(9)
+header.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+
+footer = fs.footer.paragraphs[0]
+footer.text = ""
+fr = footer.add_run("Confidential — QuickCast visual fidelity fixture")
+_set_font(fr, "Calibri")
+fr.font.size = Pt(8)
+footer.alignment = WD_ALIGN_PARAGRAPH.CENTER
+
+p = fdoc.add_paragraph()
+p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+r = p.add_run("FONT FIDELITY SHOWCASE")
+_set_font(r, "Aptos Display")
+r.bold = True
+r.font.size = Pt(26)
+
+p = fdoc.add_paragraph()
+p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+r = p.add_run("Aptos Display · Aptos · Calibri · Arial · Times New Roman")
+_set_font(r, "Aptos")
+r.italic = True
+r.font.size = Pt(12)
+
+p = fdoc.add_paragraph()
+for text, style in [("Regular ", "normal"), ("Bold ", "bold"), ("Italic ", "italic"), ("BoldItalic", "bolditalic")]:
+    r = p.add_run(text)
+    _set_font(r, "Aptos")
+    r.font.size = Pt(11)
+    if "bold" in style:
+        r.bold = True
+    if "italic" in style:
+        r.italic = True
+p.paragraph_format.space_after = Pt(6)
+
+for font, size in [("Calibri", 11), ("Arial", 11), ("Times New Roman", 12)]:
+    p = fdoc.add_paragraph()
+    r = p.add_run(f"{font} sample text with bold, italic and bold-italic runs. ")
+    _set_font(r, font)
+    r.font.size = Pt(size)
+    for suffix, bold, italic in [("Bold", True, False), (" / ", False, False), ("Italic", False, True), (" / ", False, False), ("Bold Italic", True, True)]:
+        r = p.add_run(suffix)
+        _set_font(r, font)
+        r.bold = bold or None
+        r.italic = italic or None
+        r.font.size = Pt(size)
+    p.paragraph_format.space_after = Pt(6)
+
+for size in [9, 11, 14, 18]:
+    p = fdoc.add_paragraph()
+    r = p.add_run(f"Aptos {size} pt — The quick brown fox jumps over the lazy dog. 0123456789")
+    _set_font(r, "Aptos")
+    r.font.size = Pt(size)
+    p.paragraph_format.space_after = Pt(4)
+
+p = fdoc.add_paragraph()
+r = p.add_run("Special characters: ü é ñ ç — © ✓ «» 中文 العربية Ω ≈ ±")
+_set_font(r, "Times New Roman")
+r.font.size = Pt(11)
+p.paragraph_format.line_spacing = 1.5
+p.paragraph_format.space_after = Pt(12)
+
+sec2 = fdoc.add_section(WD_SECTION.CONTINUOUS)
+_set_columns(sec2, 2)
+p = fdoc.add_paragraph()
+r = p.add_run("Two-Column Section")
+_set_font(r, "Aptos Display")
+r.bold = True
+r.font.size = Pt(14)
+for bullet in ["Swift · SwiftUI · AppKit", "Vision · AVFoundation", "Fontconfig · LibreOffice", "PDFKit · ImageIO"]:
+    p = fdoc.add_paragraph(bullet, style="List Bullet")
+    for run in p.runs:
+        _set_font(run, "Aptos")
+        run.font.size = Pt(9)
+
+sec3 = fdoc.add_section(WD_SECTION.CONTINUOUS)
+_set_columns(sec3, 1)
+
+table = fdoc.add_table(rows=3, cols=3)
+table.style = "Table Grid"
+cell_data = [
+    [("Font", "Aptos", True), ("Weight", "Calibri", True), ("Style", "Times New Roman", True)],
+    [("Aptos", "Aptos", False), ("Calibri", "Calibri", False), ("Arial", "Arial", False)],
+    [("Times New Roman", "Times New Roman", False), ("Aptos Display", "Aptos Display", False), ("Bold Italic", "Aptos", False)],
+]
+for row_idx, row in enumerate(cell_data):
+    for col_idx, (text, font, bold) in enumerate(row):
+        cell = table.rows[row_idx].cells[col_idx]
+        cell.text = ""
+        p = cell.paragraphs[0]
+        r = p.add_run(text)
+        _set_font(r, font)
+        r.font.size = Pt(10)
+        r.bold = bold
+        if row_idx == 2 and col_idx == 2:
+            r.italic = True
+for cell in table.rows[0].cells:
+    tcPr = cell._tc.get_or_add_tcPr()
+    shd = OxmlElement("w:shd")
+    shd.set(qn("w:val"), "clear")
+    shd.set(qn("w:color"), "auto")
+    shd.set(qn("w:fill"), "1F3A5F")
+    tcPr.append(shd)
+    for para in cell.paragraphs:
+        for run in para.runs:
+            run.font.color.rgb = RGBColor(0xFF, 0xFF, 0xFF)
+
+for bullet in ["Consistent line spacing", "Bold and italic combinations", "Special characters and symbols"]:
+    p = fdoc.add_paragraph(bullet, style="List Bullet")
+    for run in p.runs:
+        _set_font(run, "Calibri")
+        run.font.size = Pt(11)
+for item in ["First numbered item", "Second numbered item"]:
+    p = fdoc.add_paragraph(item, style="List Number")
+    for run in p.runs:
+        _set_font(run, "Arial")
+        run.font.size = Pt(11)
+
+fdoc.add_page_break()
+p = fdoc.add_paragraph()
+p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+r = p.add_run("Second page — Times New Roman 12 pt italic")
+_set_font(r, "Times New Roman")
+r.italic = True
+r.font.size = Pt(12)
+fdoc.save(os.path.join(OUT, "font_showcase.docx"))
+print("Font showcase fixture written")

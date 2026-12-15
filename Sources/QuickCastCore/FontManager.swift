@@ -9,6 +9,9 @@ public struct FontFileInfo: Sendable {
     public let fsType: UInt16
     /// OS/2 fsType bit 3 (0x0008) means "installable embedding".
     public var installable: Bool { fsType == 0 || (fsType & 0x0008) != 0 }
+    /// Bit 1 (0x0002) is "Restricted License embedding": the font may not be used
+    /// outside the document it was embedded in.
+    public var allowsEmbedding: Bool { (fsType & 0x0002) == 0 && (fsType & 0x0200) == 0 }
 }
 
 public struct EmbeddedFont: Sendable {
@@ -17,19 +20,6 @@ public struct EmbeddedFont: Sendable {
     public let data: Data
 }
 
-/// Report of font work done for one document.
-public struct FontResolutionReport: Sendable {
-    public var installed: [String: String] = [:]
-    public var embeddedInstalled: [String] = []
-    public var embeddedForRendering: [String] = []
-    public var limitations: [String] = []
-    public var warnings: [String] = []
-
-    public var isEmpty: Bool {
-        installed.isEmpty && embeddedInstalled.isEmpty && embeddedForRendering.isEmpty
-            && limitations.isEmpty && warnings.isEmpty
-    }
-}
 
 /// Automatic font management. Missing document fonts are resolved from:
 /// 1. fonts embedded in the document itself (respecting OS/2 fsType embedding permissions);
@@ -106,7 +96,6 @@ public enum FontManager {
     private static let lock = NSLock()
     private static var cachedFamilies: Set<String>?
     private static var installedNames: Set<String> = []
-    private static var attemptedInstalls: Set<String> = []
 
     private static let bundledFamilies: Set<String> = [
         "carlito", "caladea", "liberation sans", "liberation serif", "liberation mono",
@@ -118,16 +107,6 @@ public enum FontManager {
 
     static func normalize(_ name: String) -> String {
         name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    }
-
-    public static func substitutionFamily(for requested: String) -> String {
-        candidates[normalize(requested)]?.family ?? requested
-    }
-
-    public static func isSubstitute(for requested: String) -> Bool {
-        let key = normalize(requested)
-        guard let entry = candidates[key] else { return false }
-        return entry.family.lowercased() != key || entry.proprietary
     }
 
     public static func availableFamilies() -> Set<String> {
@@ -162,102 +141,6 @@ public enum FontManager {
     private static func fontFiles(in directory: URL) -> [URL] {
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         return files.filter { ["ttf", "otf", "ttc"].contains($0.pathExtension.lowercased()) }
-    }
-
-    // MARK: - Resolution
-
-    @discardableResult
-    public static func resolveFonts(for url: URL, install: Bool) -> FontResolutionReport {
-        var report = FontResolutionReport()
-        let format = FileTypeDetector.specificFormat(of: url)
-        guard FileFormatRegistry.category(format) == .document else { return report }
-
-        // 1. Embedded fonts from the document itself.
-        for embedded in extractEmbeddedFonts(from: url) {
-            guard let info = parseFontInfo(embedded.data) else { continue }
-            let family = info.family ?? embedded.family ?? "Embedded Font"
-            let mayInstall = install && info.installable
-            let directory = mayInstall ? installDirectory : embeddedDirectory
-            do {
-                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                let destination = uniqueFile(in: directory, base: sanitize(family) + "-" + sanitize(embedded.fileName))
-                try embedded.data.write(to: destination)
-                if mayInstall {
-                    CTFontManagerRegisterFontsForURL(destination as CFURL, .persistent, nil)
-                    report.embeddedInstalled.append(family)
-                } else {
-                    report.embeddedForRendering.append(family)
-                    if !info.installable {
-                        report.limitations.append("Embedded font '\(family)' does not permit installation; it is used for rendering this document only.")
-                    }
-                }
-            } catch {
-                report.warnings.append("Could not extract embedded font '\(family)': \(error.localizedDescription)")
-            }
-        }
-        if !report.embeddedInstalled.isEmpty || !report.embeddedForRendering.isEmpty {
-            refreshFontCaches()
-        }
-
-        // 2. Referenced-but-missing fonts.
-        let referenced = FontAudit.referencedFonts(in: url)
-        var families = availableFamilies()
-        for name in referenced.sorted() {
-            let key = normalize(name)
-            if families.contains(key) { continue }
-            if report.embeddedInstalled.contains(where: { normalize($0) == key })
-                || report.embeddedForRendering.contains(where: { normalize($0) == key }) {
-                continue
-            }
-
-            let candidate = substitutionFamily(for: name)
-            let candidateKey = normalize(candidate)
-            let substituting = candidateKey != key || isSubstitute(for: name)
-
-            if !install {
-                report.limitations.append(
-                    substituting
-                        ? "Font '\(name)' is not installed; '\(candidate)' (open-source) is the closest legal substitute and can be installed automatically from Settings."
-                        : "Font '\(name)' is not installed; enable automatic font installation in Settings to download it."
-                )
-                continue
-            }
-
-            if !families.contains(candidateKey) {
-                if attemptedInstalls.contains(candidateKey) {
-                    report.limitations.append(limitationText(name: name, candidate: candidate, substituting: substituting, installed: false))
-                    continue
-                }
-                attemptedInstalls.insert(candidateKey)
-                do {
-                    _ = try installFamily(candidate)
-                } catch {
-                    report.warnings.append("Could not install '\(candidate)': \(error.localizedDescription)")
-                }
-                families = availableFamilies()
-            }
-
-            guard families.contains(candidateKey) else {
-                report.limitations.append(limitationText(name: name, candidate: candidate, substituting: substituting, installed: false))
-                continue
-            }
-            report.installed[name] = candidate
-            if substituting {
-                report.limitations.append(limitationText(name: name, candidate: candidate, substituting: true, installed: true))
-            }
-        }
-        if !report.installed.isEmpty { refreshFontCaches() }
-        return report
-    }
-
-    private static func limitationText(name: String, candidate: String, substituting: Bool, installed: Bool) -> String {
-        if installed {
-            return "Font '\(name)' is proprietary/not installed; installed open-source '\(candidate)' as the closest legal substitute. Spacing may differ slightly."
-        }
-        if substituting {
-            return "Font '\(name)' is not available and no legally redistributable copy could be obtained; the system fallback is used."
-        }
-        return "Font '\(name)' is not available locally or from Google Fonts; the system fallback is used."
     }
 
     // MARK: - Installation
@@ -518,7 +401,53 @@ enum GoogleFontsClient {
         let weightRange: ClosedRange<Int>?
     }
 
+    private static let cacheLock = NSLock()
+    private static var facesCache: [String: [GoogleFontFace]] = [:]
+    private static var obtainableCache: [String: Bool] = [:]
+
     static func faces(for family: String) -> [GoogleFontFace] {
+        let key = family.lowercased()
+        cacheLock.lock()
+        if let cached = facesCache[key] {
+            cacheLock.unlock()
+            return cached
+        }
+        cacheLock.unlock()
+        let result = fetchFaces(for: family)
+        if !result.isEmpty {
+            cacheLock.lock()
+            facesCache[key] = result
+            cacheLock.unlock()
+        }
+        return result
+    }
+
+    /// Whether a family can be legally downloaded from Google Fonts (OFL/Apache/UFL).
+    static func isObtainable(_ family: String) -> Bool {
+        let key = family.lowercased()
+        cacheLock.lock()
+        if let cached = obtainableCache[key] {
+            cacheLock.unlock()
+            return cached
+        }
+        cacheLock.unlock()
+        let metadata = fetchMetadata(family)
+        let licenseOK: Bool
+        if let metadata {
+            licenseOK = metadata.license.isEmpty || ["OFL", "Apache", "UFL", "GPL"].contains {
+                metadata.license.localizedCaseInsensitiveContains($0)
+            }
+        } else {
+            licenseOK = true
+        }
+        let result = licenseOK && !faces(for: family).isEmpty
+        cacheLock.lock()
+        obtainableCache[key] = result
+        cacheLock.unlock()
+        return result
+    }
+
+    private static func fetchFaces(for family: String) -> [GoogleFontFace] {
         let metadata = fetchMetadata(family)
         var attempts: [String] = []
         let encoded = family.replacingOccurrences(of: " ", with: "+")
@@ -575,7 +504,7 @@ enum GoogleFontsClient {
 
     private static func fetchText(_ urlString: String) -> String? {
         let result = try? FFmpegSupport.run(URL(fileURLWithPath: "/usr/bin/curl"), arguments: [
-            "-sS", "-L", "--fail", "--max-time", "20", "-A", "QuickCast/1.0", urlString,
+            "-sS", "-L", "--fail", "--max-time", "10", "-A", "QuickCast/1.0", urlString,
         ])
         guard let result, result.status == 0, !result.stdout.isEmpty else { return nil }
         return result.stdoutText

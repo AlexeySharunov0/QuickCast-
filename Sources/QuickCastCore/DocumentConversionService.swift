@@ -47,18 +47,7 @@ public enum DocumentConversionService {
         }
 
         // Everything else must preserve layout: use LibreOffice.
-        // Install legally available fonts first, then retry once if rendering failed.
-        let installFonts = SettingsStore.shared.automaticallyInstallFonts
-        _ = FontManager.resolveFonts(for: url, install: installFonts)
-        do {
-            return try convertViaLibreOffice(url, to: target)
-        } catch {
-            let retryReport = FontManager.resolveFonts(for: url, install: installFonts)
-            if !retryReport.installed.isEmpty || !retryReport.embeddedInstalled.isEmpty || !retryReport.embeddedForRendering.isEmpty {
-                return try convertViaLibreOffice(url, to: target)
-            }
-            throw error
-        }
+        return try convertViaLibreOffice(url, to: target)
     }
 
     // MARK: - Helpers

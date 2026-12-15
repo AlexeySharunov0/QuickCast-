@@ -87,8 +87,10 @@ struct SettingsView: View {
                 }
 
                 Section("Fonts") {
-                    Toggle("Automatically install missing fonts", isOn: $settings.automaticallyInstallFonts)
-                    Text("Reads fonts referenced by Office documents, extracts embedded fonts (respecting embedding permissions) and downloads legally redistributable open-source fonts (OFL/Apache) from Google Fonts with all available weights and styles. Proprietary fonts that cannot be legally obtained are replaced by the closest open substitute and reported after conversion.")
+                    Text("Before a document conversion, QuickCast checks every font used by the document, extracts embedded fonts when permitted, and shows a compact warning dialog if fonts are missing. You can review the proposed replacements, install legally available open-source fonts (OFL/Apache/UFL) from Google Fonts with your permission, or continue with the available substitutes after accepting the layout warning.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text("Proprietary fonts that cannot be legally downloaded are never installed or bundled; they are reported with their exact name, the reason, and a suggested alternative.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

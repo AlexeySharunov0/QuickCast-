@@ -57,16 +57,49 @@ public enum FontAudit {
             let text = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
             return Set(matches(#"font-family:\s*['"]?([A-Za-z][A-Za-z0-9\- ]+)"#, in: text))
         case "docx", "docm", "xlsx", "xlsm", "pptx", "pptm", "odt", "ods", "odp":
-            guard let xml = unzipXML(url) else { return [] }
+            guard let rawXML = unzipXML(url) else { return [] }
+            // Theme files contain dozens of script-specific fallback fonts that are not
+            // actually used; drop those declarations before reading typeface values.
+            let xml = rawXML.replacingOccurrences(of: #"<a:font\b[^>]*>"#, with: "", options: .regularExpression)
             var names = Set<String>()
             names.formUnion(matches(#"typeface="([^"]+)""#, in: xml))
-            names.formUnion(matches(#"w:(?:ascii|hAnsi|eastAsia|cs)="([^"]+)""#, in: xml))
+            // Only real <w:rFonts> elements carry font names; w:eastAsia can also appear
+            // on <w:lang> as a language tag and must not be treated as a font.
+            for tag in matches(#"(<w:rFonts\b[^>]*>)"#, in: xml) {
+                names.formUnion(matches(#"w:(?:ascii|hAnsi|eastAsia|cs)="([^"]+)""#, in: tag))
+            }
             names.formUnion(matches(#"<name val="([^"]+)""#, in: xml))
             names.formUnion(matches(#"style:font-name(?:-asian|-complex)="([^"]+)""#, in: xml))
-            return names.filter { !$0.isEmpty }
+            return names.filter { !$0.isEmpty && !$0.hasPrefix("+") }
+        case "doc":
+            return legacyReferencedFonts(in: url, convertedExtension: "docx")
+        case "xls":
+            return legacyReferencedFonts(in: url, convertedExtension: "xlsx")
+        case "ppt":
+            return legacyReferencedFonts(in: url, convertedExtension: "pptx")
         default:
             return []
         }
+    }
+
+    /// Legacy binary Office formats do not expose an XML font table; LibreOffice converts
+    /// them to OOXML in a temporary folder, which is then inspected like any other file.
+    private static func legacyReferencedFonts(in url: URL, convertedExtension: String) -> Set<String> {
+        guard let soffice = DocumentConversionService.locateLibreOffice() else { return [] }
+        let temp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("QuickCast-FontAudit-\(UUID().uuidString)", isDirectory: true)
+        let outputDirectory = temp.appendingPathComponent("out", isDirectory: true)
+        try? FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let profile = temp.appendingPathComponent("profile")
+        guard let result = try? FFmpegSupport.run(soffice, arguments: [
+            "-env:UserInstallation=file://\(profile.path)",
+            "--headless", "--norestore", "--nolockcheck", "--nologo",
+            "--convert-to", convertedExtension, "--outdir", outputDirectory.path, url.path,
+        ]), result.status == 0 else { return [] }
+        let files = (try? FileManager.default.contentsOfDirectory(at: outputDirectory, includingPropertiesForKeys: nil)) ?? []
+        guard let converted = files.first(where: { $0.pathExtension.lowercased() == convertedExtension }) else { return [] }
+        return referencedFonts(in: converted)
     }
 
     private static func unzipXML(_ url: URL) -> String? {

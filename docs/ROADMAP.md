@@ -47,10 +47,14 @@ five visual styles, settings, seed actions, tests, and headless preview renderin
   sheets/slides), PDF (PDFKit + Vision OCR fallback for scans), images (Vision OCR),
   audio/video (whisper.cpp transcription + OCR of video frames), EPUB/MOBI ebooks,
   ZIP/TAR/GZ/BZ2/XZ/ZST/7Z/RAR archives (recursive), and JSON/YAML/TOML/SQL/log/INI/code.
-- **Font management**: detects referenced fonts, extracts embedded fonts (installing only
-  when OS/2 embedding flags permit), downloads legally redistributable OFL/Apache/UFL
-  families with all available weights/styles from Google Fonts into `~/Library/Fonts`,
-  refreshes fontconfig/LibreOffice, retries conversion, and verifies PDF font embedding.
+- **Font management**: preflights every layout-preserving document conversion (including
+  legacy DOC/XLS/PPT via LibreOffice-converted OOXML), extracts embedded fonts (used for
+  rendering when OS/2 flags permit; installed only when permitted) and shows a compact,
+  non-modal, scrollable missing-font dialog. The dialog reports each missing font's exact
+  name, reason, proposed replacement and legal install availability; the user can install
+  open-source families from Google Fonts with permission, review substitutions, retry the
+  conversion, continue after accepting the layout warning, or close. Proprietary originals
+  are never downloaded, and no font is replaced silently.
 - **FFmpeg media matrix**: audio MP3/M4A/AAC/WAV/AIFF/FLAC/OGG/Opus/CAF/WMA and video
   MP4/MOV/MKV/WebM/AVI/WMV/M4V/MPEG/3GP/TS/FLV, GIF and audio extraction, with codec,
   bitrate, resolution and sample-rate settings in Settings → Media Conversion.
@@ -85,11 +89,13 @@ and compare rendered pages pixel-for-pixel against a LibreOffice reference rende
   not an editable document model, and LibreOffice has no export filter for PDF-imported
   documents. QuickCast advertises and supports PDF → TXT (with OCR), PNG and JPG instead.
 - **Fonts**: the original proprietary fonts (Aptos, Calibri, Cambria, Segoe UI, Consolas,
-  …) cannot be legally redistributed; QuickCast installs the closest open-source families
-  (Inter, Carlito, Caladea, Source Code Pro, …) with all available weights/styles and
-  reports the exact limitation. Embedded fonts are extracted and used when permitted by
-  OS/2 embedding flags. Pixel-identical output to Microsoft Word still requires Word and the
-  original licensed fonts; LibreOffice is the closest free engine.
+  …) cannot be legally redistributed; QuickCast offers to install the closest open-source
+  families (Inter, Carlito, Caladea, Source Code Pro, …) with all available weights/styles
+  with the user's permission, after showing the exact name, reason and suggested replacement.
+  Embedded fonts are used for rendering when permitted by OS/2 embedding flags. Choosing
+  "Continue with Available Fonts" explicitly accepts possible differences in width, weight,
+  line breaks and layout. Pixel-identical output to Microsoft Word still requires Word and
+  the original licensed fonts; LibreOffice is the closest free engine.
 - Office conversions require LibreOffice (`brew install --cask libreoffice`) for layout
   preservation; without it those targets are hidden.
 - **PDF password removal** uses the free `qpdf` CLI when installed; PDFKit cannot remove

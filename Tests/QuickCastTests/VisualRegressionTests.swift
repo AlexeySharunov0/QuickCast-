@@ -133,6 +133,27 @@ final class VisualRegressionTests: XCTestCase {
         XCTAssertTrue(text.contains("References"), "Second page content missing")
     }
 
+    func testFontShowcaseVisualFidelity() throws {
+        try XCTSkipUnless(hasLibreOffice, "LibreOffice not installed")
+        let docx = try fixture("font_showcase.docx")
+        let converted = try ConversionEngine.convert(docx, from: .docx, to: .pdf)
+        let reference = try referencePDF(for: docx)
+        let refPages = pages(reference)
+        let convPages = pages(converted)
+        XCTAssertEqual(refPages.count, convPages.count, "Page count differs")
+        XCTAssertGreaterThanOrEqual(convPages.count, 2, "Showcase should span at least two pages")
+        for (index, pair) in zip(refPages, convPages).enumerated() {
+            XCTAssertEqual(pair.0.width, pair.1.width, "Page \(index) width differs")
+            XCTAssertEqual(pair.0.height, pair.1.height, "Page \(index) height differs")
+            let diff = meanDiff(pair.0, pair.1)
+            XCTAssertLessThan(diff, 2.0, "Page \(index) visual difference \(diff)")
+        }
+        let text = PDFDocument(url: converted)?.string ?? ""
+        XCTAssertTrue(text.contains("FONT FIDELITY SHOWCASE"))
+        XCTAssertTrue(text.contains("Two-Column Section"))
+        XCTAssertTrue(text.contains("Special characters"))
+    }
+
     func testRichSpreadsheetToPDF() throws {
         try XCTSkipUnless(hasLibreOffice, "LibreOffice not installed")
         let xlsx = try fixture("rich_sheet.xlsx")
