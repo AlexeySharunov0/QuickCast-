@@ -19,6 +19,7 @@ public struct CatalogFace: Codable, Sendable {
     public let family: String
     public let styleName: String
     public let postScriptName: String
+    public let fullName: String?
     public let category: FontCategory
     public let source: FontSourceKind
     public let path: String?
@@ -35,14 +36,15 @@ public struct CatalogFace: Codable, Sendable {
     public let averageAdvance: Double
     public let glyphCount: Int
 
-    public init(family: String, styleName: String, postScriptName: String, category: FontCategory,
-                source: FontSourceKind, path: String?, weight: Int, widthTrait: Double,
-                isItalic: Bool, isMonospace: Bool, coverage: [FontScript], unitsPerEm: Int,
-                ascent: Double, descent: Double, capHeight: Double, xHeight: Double,
-                averageAdvance: Double, glyphCount: Int) {
+    public init(family: String, styleName: String, postScriptName: String, fullName: String? = nil,
+                category: FontCategory, source: FontSourceKind, path: String?, weight: Int,
+                widthTrait: Double, isItalic: Bool, isMonospace: Bool, coverage: [FontScript],
+                unitsPerEm: Int, ascent: Double, descent: Double, capHeight: Double,
+                xHeight: Double, averageAdvance: Double, glyphCount: Int) {
         self.family = family
         self.styleName = styleName
         self.postScriptName = postScriptName
+        self.fullName = fullName
         self.category = category
         self.source = source
         self.path = path
@@ -156,6 +158,7 @@ public enum FontCatalog {
         FontCache.saveCatalog(snapshot)
         if clearAvailabilityCache {
             FontCache.clearGoogleAvailability()
+            FontCache.clearFontSourceMisses()
             GoogleFontsClient.clearCaches()
         }
         return snapshot
@@ -367,6 +370,7 @@ public enum FontCatalog {
             family: family,
             styleName: style.isEmpty ? fullName : style,
             postScriptName: postScript,
+            fullName: fullName,
             category: category,
             source: sourceKind(for: fontURL, family: family, downloaded: downloaded),
             path: fontURL?.path,

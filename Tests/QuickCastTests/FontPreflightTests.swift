@@ -7,11 +7,21 @@ final class FontPreflightTests: XCTestCase {
 
     override func setUpWithError() throws {
         tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("QuickCastPreflightTests-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("QuickCastFontTests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        FontCache.configureForTesting(directory: tempDir.appendingPathComponent("Fonts", isDirectory: true))
+        FontCatalog.invalidate()
+        FontManager.invalidateAvailableFamiliesCache()
+        GoogleFontsClient.clearCaches()
+        GoogleFontsClient.networkReachableOverride = nil
     }
 
     override func tearDownWithError() throws {
+        GoogleFontsClient.networkReachableOverride = nil
+        GoogleFontsClient.clearCaches()
+        FontCache.configureForTesting(directory: nil)
+        FontCatalog.invalidate()
+        FontManager.invalidateAvailableFamiliesCache()
         try? FileManager.default.removeItem(at: tempDir)
     }
 
@@ -109,16 +119,17 @@ final class FontPreflightTests: XCTestCase {
 
         let aptos = try XCTUnwrap(report.issues.first { $0.name == "Aptos" })
         XCTAssertEqual(aptos.proposedSubstitute, "Inter")
-        XCTAssertTrue(aptos.candidateIsSubstitute)
+        XCTAssertFalse(aptos.candidateIsSubstitute, "Installation never installs a substitute as if it were the original")
         XCTAssertFalse(aptos.originalIsOpenSource)
-        XCTAssertTrue(aptos.reason.lowercased().contains("proprietary"))
-        XCTAssertFalse(aptos.isInstallable, "Inter is already installed; nothing to install")
+        XCTAssertTrue(aptos.reason.lowercased().contains("proprietary"), "Reason: \(aptos.reason)")
+        XCTAssertFalse(aptos.isInstallable, "Aptos is proprietary and must not be offered as an original install")
         XCTAssertTrue(aptos.substituteAvailable)
+        XCTAssertFalse(aptos.missingStyles.isEmpty, "Missing style slots should be reported")
 
         let calibri = try XCTUnwrap(report.issues.first { $0.name == "Calibri" })
         XCTAssertEqual(calibri.proposedSubstitute, "Carlito")
         XCTAssertFalse(calibri.originalIsOpenSource)
-        XCTAssertFalse(calibri.isInstallable, "Carlito is already available")
+        XCTAssertFalse(calibri.isInstallable, "Calibri is proprietary; Carlito is only an alternative")
     }
 
     func testPreflightDoesNotInstallAndInstallAvailableResolvesOpenFont() throws {

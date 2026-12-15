@@ -175,7 +175,8 @@ public enum ConversionEngine {
 
     /// Performs a real conversion from `source` format to `target` format and returns the
     /// new file's URL.
-    public static func convert(_ url: URL, from source: FileFormat, to target: FileFormat) throws -> URL {
+    public static func convert(_ url: URL, from source: FileFormat, to target: FileFormat,
+                               fontPolicy: FontConversionPolicy = .applyAlternatives) throws -> URL {
         let sourceCategory = FileFormatRegistry.category(source)
         let targetCategory = FileFormatRegistry.category(target)
 
@@ -252,7 +253,7 @@ public enum ConversionEngine {
         }
         // Document → anything (routed to LibreOffice / textutil / CoreText internally)
         if sourceCategory == .document {
-            return try DocumentConversionService.convert(url, to: target)
+            return try DocumentConversionService.convert(url, to: target, fontPolicy: fontPolicy)
         }
 
         throw ProcessingError.unsupported("Conversion from \(source.displayName) to \(target.displayName) is not supported.")

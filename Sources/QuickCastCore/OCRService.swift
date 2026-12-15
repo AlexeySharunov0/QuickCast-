@@ -68,10 +68,29 @@ public enum OCRService {
                 return cg
             }
         }
+        if let cg = ffmpegDecodedImage(url) {
+            return cg
+        }
         if let cg = quickLookThumbnail(url) {
             return cg
         }
         throw ProcessingError.failed("Could not decode image for OCR: \(url.lastPathComponent)")
+    }
+
+    /// Some macOS versions have no ImageIO codec for WebP (or other formats FFmpeg
+    /// understands). Decode one frame to a temporary PNG and continue with Vision.
+    private static func ffmpegDecodedImage(_ url: URL) -> CGImage? {
+        guard let ffmpeg = FFmpegSupport.ffmpeg() else { return nil }
+        let temp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("QuickCast-OCRFallback-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let result = try? FFmpegSupport.run(ffmpeg, arguments: [
+            "-nostdin", "-y", "-hide_banner", "-loglevel", "error",
+            "-i", url.path, "-frames:v", "1", temp.path,
+        ])
+        guard result?.status == 0, FileManager.default.fileExists(atPath: temp.path),
+              let source = CGImageSourceCreateWithURL(temp as CFURL, nil) else { return nil }
+        return CGImageSourceCreateImageAtIndex(source, 0, nil)
     }
 
     private static func quickLookThumbnail(_ url: URL) -> CGImage? {

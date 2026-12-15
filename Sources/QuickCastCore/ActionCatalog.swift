@@ -31,9 +31,7 @@ public enum ActionCatalog {
         // Custom file utilities (Finder built-ins such as Duplicate, Rename, Move, Copy,
         // ZIP, AirDrop, Get Info, Open, Copy Path and Show in Finder are intentionally
         // omitted — macOS already provides them.)
-        ActionSpec(.fileOrganize, "Organize by Type", symbol: "folder.badge.gearshape", scope: .genericFile),
         ActionSpec(.fileShelf, "Add to Shelf", symbol: "tray", scope: .genericFile),
-        ActionSpec(.undoFile, "Undo Organize", symbol: "arrow.uturn.backward", scope: .genericFile),
 
         // Every file ring
         ActionSpec(.extractText, "Extract Text", symbol: "text.quote", scope: .everyFile),
@@ -53,14 +51,11 @@ public enum ActionCatalog {
         ActionSpec(.annotateImage, "Annotate", symbol: "pencil.tip.crop.circle", scope: .file(.image)),
 
         // PDF ring
-        ActionSpec(.pdfMerge, "Merge PDFs", symbol: "doc.on.doc", scope: .file(.pdf)),
-        ActionSpec(.pdfSplit, "Split PDF", symbol: "scissors", scope: .file(.pdf)),
         ActionSpec(.pdfReorder, "Reorder Pages", symbol: "arrow.up.arrow.down", scope: .file(.pdf)),
         ActionSpec(.pdfDeletePages, "Delete Pages", symbol: "trash", scope: .file(.pdf)),
-        ActionSpec(.pdfRotate, "Rotate", symbol: "rotate.right", scope: .file(.pdf)),
         ActionSpec(.pdfCompress, "Compress", symbol: "arrow.down.right.and.arrow.up.left", scope: .file(.pdf)),
         ActionSpec(.pdfPageNumbers, "Page Numbers", symbol: "number", scope: .file(.pdf)),
-        ActionSpec(.pdfSign, "Sign PDF", symbol: "signature", scope: .file(.pdf)),
+        ActionSpec(.pdfSign, "Sign Document", symbol: "signature", scope: .file(.pdf)),
         ActionSpec(.pdfFillForm, "Fill Form", symbol: "checklist", scope: .file(.pdf)),
         ActionSpec(.pdfEncrypt, "Protect with Password", symbol: "lock", scope: .file(.pdf)),
         ActionSpec(.pdfOCR, "OCR Scanned PDF", symbol: "text.viewfinder", scope: .file(.pdf)),
@@ -68,16 +63,12 @@ public enum ActionCatalog {
         // Video ring
         ActionSpec(.videoCompress, "Compress", symbol: "arrow.down.right.and.arrow.up.left", scope: .file(.video)),
         ActionSpec(.videoTrim, "Trim", symbol: "timeline.selection", scope: .file(.video)),
-        ActionSpec(.videoSplit, "Split", symbol: "scissors", scope: .file(.video)),
-        ActionSpec(.videoMerge, "Merge Clips", symbol: "doc.on.doc", scope: .file(.video)),
         ActionSpec(.videoSpeed, "Speed", symbol: "speedometer", scope: .file(.video)),
         ActionSpec(.videoRemoveAudio, "Remove Audio", symbol: "speaker.slash", scope: .file(.video)),
         ActionSpec(.videoFrames, "Extract Frames", symbol: "square.grid.3x3", scope: .file(.video)),
 
         // Audio ring
         ActionSpec(.audioTrim, "Trim", symbol: "timeline.selection", scope: .file(.audio)),
-        ActionSpec(.audioSplit, "Split", symbol: "scissors", scope: .file(.audio)),
-        ActionSpec(.audioMerge, "Merge Audio", symbol: "doc.on.doc", scope: .file(.audio)),
         ActionSpec(.audioSpeed, "Speed", symbol: "speedometer", scope: .file(.audio)),
 
         // Quick Tools (only features macOS does not provide natively)
@@ -88,16 +79,15 @@ public enum ActionCatalog {
 
     /// The curated default set of enabled actions (raw values).
     public static let defaultEnabled: Set<String> = Set([
-        ActionKind.fileOrganize.rawValue, ActionKind.fileShelf.rawValue, ActionKind.undoFile.rawValue,
+        ActionKind.fileShelf.rawValue,
         ActionKind.extractText.rawValue,
         ActionKind.compressImage.rawValue, ActionKind.resizeImage.rawValue, ActionKind.cropImage.rawValue,
         ActionKind.removeBackground.rawValue, ActionKind.readQR.rawValue,
-        ActionKind.pdfMerge.rawValue, ActionKind.pdfSplit.rawValue, ActionKind.pdfCompress.rawValue,
-        ActionKind.pdfOCR.rawValue,
-        ActionKind.pdfSign.rawValue, ActionKind.pdfRotate.rawValue,
+        ActionKind.pdfCompress.rawValue, ActionKind.pdfOCR.rawValue,
+        ActionKind.pdfSign.rawValue,
         ActionKind.videoCompress.rawValue, ActionKind.videoTrim.rawValue,
-        ActionKind.videoSplit.rawValue, ActionKind.videoMerge.rawValue, ActionKind.videoFrames.rawValue,
-        ActionKind.audioTrim.rawValue, ActionKind.audioSplit.rawValue, ActionKind.audioMerge.rawValue, ActionKind.audioSpeed.rawValue,
+        ActionKind.videoFrames.rawValue,
+        ActionKind.audioTrim.rawValue, ActionKind.audioSpeed.rawValue,
         ActionKind.keepAwake.rawValue, ActionKind.clipboardHistory.rawValue, ActionKind.cleanKeyboard.rawValue,
     ])
 

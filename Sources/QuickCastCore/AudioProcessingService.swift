@@ -58,38 +58,6 @@ public enum AudioProcessingService {
         return try AVSupport.export(asset, outputURL: output, preset: AVAssetExportPresetAppleM4A, fileType: .m4a, timeRange: range)
     }
 
-    public static func split(_ url: URL, parts: Int) throws -> [URL] {
-        let asset = AVURLAsset(url: url)
-        let duration = CMTimeGetSeconds(asset.duration)
-        guard duration > 0, parts > 1 else { throw ProcessingError.failed("Cannot split this audio") }
-        let step = duration / Double(parts)
-        var outputs: [URL] = []
-        for index in 0..<parts {
-            let start = Double(index) * step
-            let end = index == parts - 1 ? duration : Double(index + 1) * step
-            outputs.append(try trim(url, start: start, end: end))
-        }
-        return outputs
-    }
-
-    public static func merge(_ urls: [URL]) throws -> URL {
-        guard urls.count >= 2 else { throw ProcessingError.failed("Merge needs at least two clips") }
-        let composition = AVMutableComposition()
-        var cursor = CMTime.zero
-        for url in urls {
-            let asset = AVURLAsset(url: url)
-            guard let track = asset.tracks(withMediaType: .audio).first else {
-                throw ProcessingError.failed("No audio track in \(url.lastPathComponent)")
-            }
-            let range = CMTimeRange(start: .zero, duration: asset.duration)
-            let compTrack = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)!
-            try compTrack.insertTimeRange(range, of: track, at: cursor)
-            cursor = CMTimeAdd(cursor, asset.duration)
-        }
-        let output = AVSupport.unique(urls[0], ext: "m4a", suffix: "merged")
-        return try AVSupport.export(composition, outputURL: output, preset: AVAssetExportPresetAppleM4A, fileType: .m4a)
-    }
-
     public static func changeSpeed(_ url: URL, multiplier: Double) throws -> URL {
         guard multiplier > 0 else { throw ProcessingError.failed("Invalid speed") }
         let asset = AVURLAsset(url: url)

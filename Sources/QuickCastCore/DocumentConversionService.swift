@@ -10,17 +10,26 @@ import Foundation
 ///
 /// Nothing is ever renamed; every conversion produces a real new file and the original
 /// is left untouched.
+/// How a conversion should treat missing-font alternatives after preflight.
+public enum FontConversionPolicy: Sendable {
+    /// Apply the user-confirmed/local alternatives (the normal pipeline).
+    case applyAlternatives
+    /// The user chose "Continue Without Replacement": leave missing fonts to the
+    /// conversion engine's own fallback instead of applying QuickCast's aliases.
+    case noAlternatives
+}
+
 public enum DocumentConversionService {
 
     // MARK: - Public conversion
 
-    public static func convert(_ urls: [URL], to target: FileFormat) throws -> [URL] {
+    public static func convert(_ urls: [URL], to target: FileFormat, fontPolicy: FontConversionPolicy = .applyAlternatives) throws -> [URL] {
         guard !urls.isEmpty else { throw ProcessingError.noInput }
-        return try urls.map { try convert($0, to: target) }
+        return try urls.map { try convert($0, to: target, fontPolicy: fontPolicy) }
     }
 
-    public static func convert(_ url: URL, to target: FileFormat) throws -> URL {
-        try convertOne(url, to: target)
+    public static func convert(_ url: URL, to target: FileFormat, fontPolicy: FontConversionPolicy = .applyAlternatives) throws -> URL {
+        try convertOne(url, to: target, fontPolicy: fontPolicy)
     }
 
     /// Backward-compatible entry points used by the older action handlers.
@@ -29,7 +38,7 @@ public enum DocumentConversionService {
 
     // MARK: - Routing
 
-    private static func convertOne(_ url: URL, to target: FileFormat) throws -> URL {
+    private static func convertOne(_ url: URL, to target: FileFormat, fontPolicy: FontConversionPolicy) throws -> URL {
         // Plain-text sources have no rich layout.
         if BuiltInTextPDF.isPlainText(url) {
             if target == .pdf { return try BuiltInTextPDF.convert(url) }
@@ -47,7 +56,7 @@ public enum DocumentConversionService {
         }
 
         // Everything else must preserve layout: use LibreOffice.
-        return try convertViaLibreOffice(url, to: target)
+        return try convertViaLibreOffice(url, to: target, fontPolicy: fontPolicy)
     }
 
     // MARK: - Helpers
@@ -155,7 +164,7 @@ public enum DocumentConversionService {
     }
 
     /// Layout-preserving conversion through LibreOffice headless.
-    private static func convertViaLibreOffice(_ url: URL, to target: FileFormat) throws -> URL {
+    private static func convertViaLibreOffice(_ url: URL, to target: FileFormat, fontPolicy: FontConversionPolicy) throws -> URL {
         guard let soffice = locateLibreOffice() else {
             throw ProcessingError.unsupported(
                 "Layout-preserving conversion of \(url.lastPathComponent) requires LibreOffice. Install it with: brew install --cask libreoffice"
@@ -180,10 +189,13 @@ public enum DocumentConversionService {
         ]
         // Use system/local/application fonts plus the same per-font aliases accepted in
         // the preflight dialog (and embedded document fonts) for LibreOffice.
-        let aliases = FontManager.conversionAliases(for: url)
+        let applyAlternatives = fontPolicy == .applyAlternatives
+        let aliases = FontManager.conversionAliases(for: url, applyAlternatives: applyAlternatives)
         let embeddedDirectories = FontManager.embeddedFontDirectories(for: url)
         if let fontConfig = try? FontConfigBuilder.writeConfig(extraAliases: aliases,
-                                                               extraFontDirectories: embeddedDirectories) {
+                                                               extraFontDirectories: embeddedDirectories,
+                                                               includeBuiltInAliases: applyAlternatives,
+                                                               includeGenericFallback: applyAlternatives) {
             var environment = ProcessInfo.processInfo.environment
             environment["FONTCONFIG_FILE"] = fontConfig.path
             process.environment = environment

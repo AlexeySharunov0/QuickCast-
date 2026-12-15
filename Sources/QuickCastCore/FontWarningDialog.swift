@@ -1,11 +1,18 @@
 import AppKit
 
-public enum FontWarningDecision: Sendable {
-    case proceed
+public enum FontWarningDecision: Sendable, Equatable {
+    /// Original fonts were installed and all blocking issues are resolved; resume the
+    /// conversion automatically.
+    case installedAndProceed
+    /// The user reviewed and explicitly confirmed the proposed local alternatives.
+    case useAlternatives
+    /// The user chose to proceed without installing or applying the suggested
+    /// alternatives; the conversion engine may use its own fallback.
+    case continueWithoutReplacement
     case cancelled
 }
 
-/// Geometry for the font warning dialog. Kept pure so it can be verified against many
+/// Geometry for the missing-font dialog. Kept pure so it can be verified against many
 /// screen sizes: the window must stay inside the visible screen frame.
 public enum FontWarningLayout {
     public static let preferredWidth: CGFloat = 560
@@ -28,7 +35,7 @@ public enum FontWarningLayout {
             width = min(max(width, minimumWidth), min(maximumWidth, availableWidth))
         }
 
-        let estimatedHeight = 270 + CGFloat(max(0, issueCount)) * 26
+        let estimatedHeight = 300 + CGFloat(max(0, issueCount)) * 34
         var height = min(max(estimatedHeight, minimumHeight), maximumHeight)
         height = min(height, availableHeight)
         height = max(height, min(200, availableHeight))
@@ -73,18 +80,18 @@ final class FontWarningDialogController: NSObject, NSWindowDelegate {
     private(set) var summaryLabel: NSTextField!
     private(set) var spinner: NSProgressIndicator!
     private(set) var closeButton: NSButton!
-    private(set) var reviewButton: NSButton!
     private(set) var installButton: NSButton!
-    private(set) var retryButton: NSButton!
+    private(set) var alternativesButton: NSButton!
     private(set) var continueButton: NSButton!
+    private(set) var backButton: NSButton!
+    private(set) var confirmAlternativesButton: NSButton!
 
     private var onDecision: ((FontWarningDecision) -> Void)?
     private var finished = false
     private var busy = false
-    private var showingSubstitutions = false
-    private var installAttempted = false
+    private(set) var showingAlternatives = false
     private var statusMessage: String?
-    private var substitutionsRange: NSRange?
+    var isInstalling: Bool { busy }
 
     init(report: FontPreflightReport,
          install: @escaping (FontPreflightReport) async throws -> FontInstallResult,
@@ -117,20 +124,27 @@ final class FontWarningDialogController: NSObject, NSWindowDelegate {
         let contentRect = CGRect(x: 0, y: 0, width: frame.width, height: max(120, frame.height - 28))
         let window = FontWarningWindow(contentRect: contentRect, styleMask: [.titled, .closable],
                                        backing: .buffered, defer: false)
-        window.title = "Missing Fonts"
+        window.title = "Missing fonts detected"
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.level = .floating
         window.tabbingMode = .disallowed
         window.isMovableByWindowBackground = true
-        window.onEscape = { [weak self] in self?.dismiss(.cancelled) }
+        window.onEscape = { [weak self] in
+            guard let self else { return }
+            if self.showingAlternatives {
+                self.showMainView()
+            } else {
+                self.dismiss(.cancelled)
+            }
+        }
         window.setFrame(frame, display: false)
         self.window = window
 
         let root = NSView(frame: NSRect(origin: .zero, size: contentRect.size))
         window.contentView = root
 
-        let titleLabel = NSTextField(labelWithString: "Missing Fonts")
+        let titleLabel = NSTextField(labelWithString: "Missing fonts detected")
         titleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(titleLabel)
@@ -138,7 +152,7 @@ final class FontWarningDialogController: NSObject, NSWindowDelegate {
         let summary = NSTextField(labelWithString: "")
         summary.font = .systemFont(ofSize: 11)
         summary.textColor = .secondaryLabelColor
-        summary.maximumNumberOfLines = 2
+        summary.maximumNumberOfLines = 3
         summary.lineBreakMode = .byWordWrapping
         summary.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(summary)
@@ -176,31 +190,38 @@ final class FontWarningDialogController: NSObject, NSWindowDelegate {
         root.addSubview(scroll)
         self.scrollView = scroll
 
-        closeButton = makeButton("Close", action: #selector(closeClicked))
+        closeButton = makeButton("Cancel", action: #selector(closeClicked))
         closeButton.keyEquivalent = "\u{1b}"
-        reviewButton = makeButton("Review Substitutions", action: #selector(reviewClicked))
-        installButton = makeButton("Install Available Fonts", action: #selector(installClicked))
-        retryButton = makeButton("Retry Conversion", action: #selector(retryClicked))
-        continueButton = makeButton("Continue with Available Fonts", action: #selector(continueClicked))
-        continueButton.keyEquivalent = "\r"
+        installButton = makeButton("Install Original Fonts", action: #selector(installClicked))
+        alternativesButton = makeButton("Use Alternative Fonts", action: #selector(alternativesClicked))
+        continueButton = makeButton("Continue Without Replacement", action: #selector(continueClicked))
+        backButton = makeButton("Back", action: #selector(backClicked))
+        confirmAlternativesButton = makeButton("Use These Alternatives", action: #selector(confirmAlternativesClicked))
+        confirmAlternativesButton.keyEquivalent = "\r"
 
-        let topRow = NSStackView(views: [closeButton, reviewButton, spacer(), installButton])
-        topRow.orientation = .horizontal
-        topRow.alignment = .centerY
-        topRow.spacing = 8
-        topRow.distribution = .fill
-        topRow.detachesHiddenViews = true
-        topRow.translatesAutoresizingMaskIntoConstraints = false
+        let primaryRow = NSStackView(views: [closeButton, backButton, spacer(), installButton, confirmAlternativesButton])
+        primaryRow.orientation = .horizontal
+        primaryRow.alignment = .centerY
+        primaryRow.spacing = 8
+        primaryRow.distribution = .fill
+        primaryRow.detachesHiddenViews = true
+        primaryRow.translatesAutoresizingMaskIntoConstraints = false
 
-        let bottomRow = NSStackView(views: [retryButton, spacer(), continueButton])
-        bottomRow.orientation = .horizontal
-        bottomRow.alignment = .centerY
-        bottomRow.spacing = 8
-        bottomRow.distribution = .fill
-        bottomRow.translatesAutoresizingMaskIntoConstraints = false
+        let secondaryRow = NSStackView(views: [alternativesButton, spacer(), continueButton])
+        secondaryRow.orientation = .horizontal
+        secondaryRow.alignment = .centerY
+        secondaryRow.spacing = 8
+        secondaryRow.distribution = .fill
+        secondaryRow.detachesHiddenViews = true
+        secondaryRow.translatesAutoresizingMaskIntoConstraints = false
 
-        root.addSubview(topRow)
-        root.addSubview(bottomRow)
+        let actionsStack = NSStackView(views: [primaryRow, secondaryRow])
+        actionsStack.orientation = .vertical
+        actionsStack.alignment = .leading
+        actionsStack.spacing = 8
+        actionsStack.detachesHiddenViews = true
+        actionsStack.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(actionsStack)
 
         NSLayoutConstraint.activate([
             titleLabel.topAnchor.constraint(equalTo: root.topAnchor, constant: 14),
@@ -215,15 +236,13 @@ final class FontWarningDialogController: NSObject, NSWindowDelegate {
             scroll.topAnchor.constraint(equalTo: summary.bottomAnchor, constant: 10),
             scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
             scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16),
-            scroll.bottomAnchor.constraint(equalTo: topRow.topAnchor, constant: -10),
+            scroll.bottomAnchor.constraint(equalTo: actionsStack.topAnchor, constant: -10),
 
-            topRow.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
-            topRow.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16),
-            topRow.bottomAnchor.constraint(equalTo: bottomRow.topAnchor, constant: -8),
-
-            bottomRow.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
-            bottomRow.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16),
-            bottomRow.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -14),
+            actionsStack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
+            actionsStack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16),
+            actionsStack.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -14),
+            primaryRow.widthAnchor.constraint(equalTo: actionsStack.widthAnchor),
+            secondaryRow.widthAnchor.constraint(equalTo: actionsStack.widthAnchor),
         ])
 
         refreshContent()
@@ -300,24 +319,34 @@ final class FontWarningDialogController: NSObject, NSWindowDelegate {
         dismiss(.cancelled)
     }
 
-    @objc private func continueClicked() {
+    @objc private func backClicked() {
         guard !busy else { return }
-        dismiss(.proceed)
+        showMainView()
     }
 
-    @objc private func reviewClicked() {
-        guard !busy else { return }
-        showingSubstitutions.toggle()
+    @objc private func alternativesClicked() {
+        guard !busy, report.issues.contains(where: { $0.proposedSubstitute != nil }) else { return }
+        showingAlternatives = true
+        statusMessage = nil
         refreshContent()
-        if showingSubstitutions, let range = substitutionsRange {
-            textView.scrollRangeToVisible(range)
-        }
+        textView.setSelectedRange(NSRange(location: 0, length: 0))
+        textView.scrollRangeToVisible(NSRange(location: 0, length: 0))
+    }
+
+    @objc private func confirmAlternativesClicked() {
+        guard !busy else { return }
+        dismiss(.useAlternatives)
+    }
+
+    @objc private func continueClicked() {
+        guard !busy else { return }
+        dismiss(.continueWithoutReplacement)
     }
 
     @objc private func installClicked() {
         guard !busy, !report.installableIssues.isEmpty else { return }
         busy = true
-        statusMessage = nil
+        statusMessage = "Installing original fonts from verified sources…"
         refreshContent()
 
         let current = report
@@ -338,50 +367,31 @@ final class FontWarningDialogController: NSObject, NSWindowDelegate {
             }
             guard !self.finished else { return }
             self.busy = false
-            self.installAttempted = true
             if let updated { self.report = updated }
             self.statusMessage = self.installStatus(result: result, failure: failure, report: self.report)
             self.refreshContent()
+            if failure == nil, updated != nil, !self.report.hasMissing {
+                // The required original fonts are installed and visible to the font
+                // discovery pipeline; automatically resume the original conversion.
+                self.dismiss(.installedAndProceed)
+            }
         }
     }
 
-    @objc private func retryClicked() {
-        guard !busy else { return }
-        busy = true
+    private func showMainView() {
+        showingAlternatives = false
         refreshContent()
-
-        Task { [weak self] in
-            guard let self else { return }
-            var updated: FontPreflightReport?
-            var failure: String?
-            do {
-                updated = try await self.recheckHandler()
-            } catch {
-                failure = error.localizedDescription
-            }
-            guard !self.finished else { return }
-            self.busy = false
-            if let updated { self.report = updated }
-            if let failure {
-                self.statusMessage = "Could not re-check fonts: \(failure)"
-                self.refreshContent()
-                return
-            }
-            if self.report.installableIssues.isEmpty {
-                self.dismiss(.proceed)
-            } else {
-                let names = self.report.installableIssues.map(\.name).joined(separator: ", ")
-                self.statusMessage = "Some fonts are still installable: \(names). Install them first, or choose Continue with Available Fonts."
-                self.refreshContent()
-            }
-        }
     }
 
     private func installStatus(result: FontInstallResult?, failure: String?, report: FontPreflightReport) -> String {
         var lines: [String] = []
         if let result {
             if !result.installedFamilies.isEmpty {
-                lines.append("Installed: \(result.installedFamilies.joined(separator: ", ")).")
+                let detail = result.installedFiles
+                    .sorted(by: { $0.key < $1.key })
+                    .map { "\($0.key) (\($0.value.count) file\($0.value.count == 1 ? "" : "s"))" }
+                    .joined(separator: ", ")
+                lines.append("Installed original fonts: \(detail).")
             }
             for (family, error) in result.failed.sorted(by: { $0.key < $1.key }) {
                 lines.append("Could not install \(family): \(error)")
@@ -390,10 +400,12 @@ final class FontWarningDialogController: NSObject, NSWindowDelegate {
         if let failure {
             lines.append("Font installation failed: \(failure)")
         }
-        if report.issues.isEmpty {
-            lines.append("All missing fonts are now available. Press Retry Conversion to continue, or Continue with Available Fonts.")
-        } else if report.installableIssues.isEmpty {
-            lines.append("No more installable fonts remain. Press Retry Conversion to continue, or Continue with Available Fonts.")
+        if report.hasMissing {
+            if report.installableIssues.isEmpty {
+                lines.append("No further original fonts can be legally obtained from verified sources. Choose Use Alternative Fonts or Continue Without Replacement for the remaining items.")
+            } else {
+                lines.append("Some fonts still cannot be installed. Review the remaining items before continuing.")
+            }
         }
         return lines.joined(separator: "\n")
     }
@@ -405,12 +417,12 @@ final class FontWarningDialogController: NSObject, NSWindowDelegate {
             ? (report.documentNames.first ?? "Document")
             : "\(report.documentNames.count) documents"
         if report.issues.isEmpty {
-            return "All fonts used by \(documents) are available."
+            return "All fonts and styles used by \(documents) are available."
         }
         let installable = report.installableFamilies.count
         let unavailable = report.unavailableIssues.count
-        var text = "\(documents): \(report.issues.count) missing font\(report.issues.count == 1 ? "" : "s")"
-        text += " · \(installable) can be installed · \(unavailable) cannot be obtained legally"
+        var text = "\(documents): \(report.issues.count) missing font/style item\(report.issues.count == 1 ? "" : "s")"
+        text += " · \(installable) original family\(installable == 1 ? "" : "s") can be installed · \(unavailable) cannot be legally obtained"
         if !report.acceptedIssues.isEmpty {
             text += " · \(report.acceptedIssues.count) previously accepted"
         }
@@ -423,21 +435,35 @@ final class FontWarningDialogController: NSObject, NSWindowDelegate {
         return text
     }
 
+    private func refreshActions() {
+        let hasInstallable = !report.installableIssues.isEmpty
+        let hasAlternatives = report.issues.contains { $0.proposedSubstitute != nil }
+        closeButton.isHidden = showingAlternatives
+        installButton.isHidden = showingAlternatives
+        backButton.isHidden = !showingAlternatives
+        confirmAlternativesButton.isHidden = !showingAlternatives
+        alternativesButton.isHidden = showingAlternatives
+        continueButton.isHidden = showingAlternatives
+        installButton.isEnabled = !busy && hasInstallable
+        installButton.title = {
+            let count = report.installableIssues.count
+            return count > 1 ? "Install Original Fonts (\(count))" : "Install Original Fonts"
+        }()
+        alternativesButton.isEnabled = !busy && hasAlternatives
+        backButton.isEnabled = !busy
+        confirmAlternativesButton.isEnabled = !busy && hasAlternatives
+        confirmAlternativesButton.title = "Use These Alternatives"
+        continueButton.isEnabled = !busy
+        closeButton.isEnabled = true
+    }
+
     private func refreshContent() {
         summaryLabel?.stringValue = summaryText()
-        installButton?.isHidden = report.installableIssues.isEmpty
-        let installCount = report.installableFamilies.count
-        installButton?.title = installCount > 1 ? "Install Available Fonts (\(installCount))" : "Install Available Fonts"
-        reviewButton?.title = showingSubstitutions ? "Hide Substitutions" : "Review Substitutions"
-        installButton?.isEnabled = !busy && !report.installableIssues.isEmpty
-        retryButton?.isEnabled = !busy
-        continueButton?.isEnabled = !busy
-        reviewButton?.isEnabled = !busy
-        closeButton?.isEnabled = true
+        refreshActions()
         spinner?.isHidden = !busy
         if busy { spinner?.startAnimation(nil) } else { spinner?.stopAnimation(nil) }
 
-        let content = buildContent()
+        let content = showingAlternatives ? buildAlternativesConfirmation() : buildContent()
         textView?.textStorage?.setAttributedString(content)
         refreshContentLayout()
     }
@@ -454,12 +480,8 @@ final class FontWarningDialogController: NSObject, NSWindowDelegate {
         textView.frame = NSRect(x: 0, y: 0, width: width, height: height)
     }
 
-    private func buildContent() -> NSAttributedString {
-        let output = NSMutableAttributedString()
-        let bodyFont = NSFont.systemFont(ofSize: 12)
-        let smallFont = NSFont.systemFont(ofSize: 11)
-        let headingFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
-        let nameFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
+    private func makeStyles() -> (body: NSFont, small: NSFont, heading: NSFont, name: NSFont,
+                                  bodyStyle: NSMutableParagraphStyle, bulletStyle: NSMutableParagraphStyle) {
         let bodyStyle = NSMutableParagraphStyle()
         bodyStyle.paragraphSpacing = 4
         bodyStyle.lineSpacing = 1
@@ -468,6 +490,20 @@ final class FontWarningDialogController: NSObject, NSWindowDelegate {
         bulletStyle.headIndent = 12
         bulletStyle.firstLineHeadIndent = 0
         bulletStyle.lineSpacing = 1
+        return (NSFont.systemFont(ofSize: 12), NSFont.systemFont(ofSize: 11),
+                NSFont.systemFont(ofSize: 12, weight: .semibold), NSFont.systemFont(ofSize: 12, weight: .semibold),
+                bodyStyle, bulletStyle)
+    }
+
+    private func buildContent() -> NSAttributedString {
+        let output = NSMutableAttributedString()
+        let styles = makeStyles()
+        let bodyFont = styles.body
+        let smallFont = styles.small
+        let headingFont = styles.heading
+        let nameFont = styles.name
+        let bodyStyle = styles.bodyStyle
+        let bulletStyle = styles.bulletStyle
 
         func add(_ text: String, _ font: NSFont, _ style: NSParagraphStyle, _ color: NSColor = .labelColor) {
             output.append(NSAttributedString(string: text, attributes: [
@@ -478,9 +514,10 @@ final class FontWarningDialogController: NSObject, NSWindowDelegate {
             add("\n\(text)\n", headingFont, bodyStyle)
         }
 
-        heading("Summary")
+        add("Some fonts or font styles used by the original document are not installed. Missing fonts can affect formatting, spacing, pagination and visual appearance.\n", bodyFont, bodyStyle)
+
         let docs = report.documentNames.isEmpty ? "the document" : report.documentNames.joined(separator: ", ")
-        add("\(report.referenced.count) fonts referenced by \(docs). \(report.installed.count) installed, \(report.embedded.count) embedded, \(report.issues.count) missing.\n", bodyFont, bodyStyle)
+        add("\(report.referenced.count) font families referenced by \(docs). \(report.installed.count) available locally, \(report.embedded.count) embedded, \(report.issues.count) missing.\n", smallFont, bodyStyle, .secondaryLabelColor)
 
         if !report.embedded.isEmpty {
             heading("Embedded fonts (used from the document)")
@@ -490,11 +527,11 @@ final class FontWarningDialogController: NSObject, NSWindowDelegate {
         if !report.embeddedRestricted.isEmpty {
             heading("Embedded fonts with restricted permissions (not used)")
             add(report.embeddedRestricted.joined(separator: ", ") + "\n", smallFont, bodyStyle, .secondaryLabelColor)
-            add("The embedded copies have OS/2 flags that do not permit rendering them for this conversion. They are left untouched and reported below with a legal substitute.\n", smallFont, bodyStyle, .secondaryLabelColor)
+            add("Their OS/2 embedding flags do not permit using them for this conversion. They are left untouched and reported below.\n", smallFont, bodyStyle, .secondaryLabelColor)
         }
 
         if !report.acceptedIssues.isEmpty {
-            heading("Previously accepted substitutions (\(report.acceptedIssues.count))")
+            heading("Previously accepted alternatives (\(report.acceptedIssues.count))")
             for issue in report.acceptedIssues {
                 add("• \(issue.name) → \(issue.proposedSubstitute ?? "system fallback")\n", smallFont, bulletStyle, .secondaryLabelColor)
             }
@@ -503,71 +540,90 @@ final class FontWarningDialogController: NSObject, NSWindowDelegate {
 
         heading("Missing fonts (\(report.issues.count))")
         for issue in report.issues {
-            add("• \(issue.name)", nameFont, bulletStyle)
+            add("• \(issue.name) — missing styles: \(issue.missingStylesText)\n", nameFont, bulletStyle)
+
             let status: String
-            if issue.isInstallable {
-                if issue.candidateIsSubstitute {
-                    status = " — installable substitute: \(issue.installCandidate ?? "")"
-                } else {
-                    status = " — available to install from Google Fonts"
-                }
-            } else if let replacement = issue.proposedSubstitute, issue.substituteAvailable {
-                status = " — not obtainable; \(replacement) is available as a substitute"
-            } else if let replacement = issue.proposedSubstitute {
-                status = " — not obtainable; suggested substitute: \(replacement)"
+            switch issue.installationStatus {
+            case .notInstalled:
+                status = "Not installed"
+            case .partiallyInstalled:
+                let available = issue.installedStyles.isEmpty ? "no required styles" : issue.installedStyles.map(\.displayName).joined(separator: ", ")
+                status = "Partially installed — available: \(available); missing: \(issue.missingStylesText)"
+            case .installedLocally:
+                status = "Installed"
+            }
+            add("   Installation status: \(status)\n", smallFont, bulletStyle, .secondaryLabelColor)
+
+            var availability = issue.availabilityStatus.displayName
+            if issue.installCandidate == nil, issue.availabilityStatus == .requiresInternet || issue.availabilityStatus == .availableInCache {
+                availability += " — required styles are not supplied by the verified source"
+            }
+            add("   Availability: \(availability)\n", smallFont, bulletStyle, .secondaryLabelColor)
+            if let sourceName = issue.sourceName, let sourceURL = issue.sourceURL {
+                add("   Official download source: \(sourceName) — \(sourceURL.absoluteString)\n", smallFont, bulletStyle, .secondaryLabelColor)
             } else {
-                status = " — not obtainable"
+                add("   Official download source: none verified\n", smallFont, bulletStyle, .secondaryLabelColor)
             }
-            add(status + "\n", smallFont, bulletStyle, .secondaryLabelColor)
-            if !issue.isInstallable || issue.reason.localizedCaseInsensitiveContains("embedding permissions") {
-                add("   \(issue.reason)\n", smallFont, bulletStyle, .secondaryLabelColor)
+            if let licenseName = issue.licenseName {
+                let licenseURL = issue.licenseURL.map { " — \($0.absoluteString)" } ?? ""
+                add("   License: \(licenseName)\(licenseURL)\n", smallFont, bulletStyle, .secondaryLabelColor)
+            } else {
+                add("   License: not verified — no redistributable source found\n", smallFont, bulletStyle, .secondaryLabelColor)
             }
+            add("   \(issue.reason)\n", smallFont, bulletStyle, .secondaryLabelColor)
         }
 
-        heading("Proposed replacements")
-        let replacementRange = (output.string as NSString).range(of: "Proposed replacements")
-        substitutionsRange = replacementRange.location == NSNotFound ? nil : replacementRange
+        heading("Suggested alternatives (not applied until confirmed)")
         for issue in report.issues {
             let from = issue.name
-            let to = issue.proposedSubstitute ?? issue.suggestedAlternative ?? "system fallback"
-            let kind = issue.originalIsOpenSource ? "open-source" : (issue.candidateIsSubstitute ? "open-source substitute" : "suggested alternative")
-            add("• \(from) → \(to) (\(kind))\n", bodyFont, bulletStyle)
-            if showingSubstitutions {
-                add("   \(issue.reason)\n", smallFont, bulletStyle, .secondaryLabelColor)
-                if let rationale = issue.substitutionRationale, !rationale.isEmpty {
-                    add("   Why: \(rationale)\n", smallFont, bulletStyle, .secondaryLabelColor)
-                }
-                if let candidate = issue.installCandidate {
-                    add("   Install: \(candidate) from Google Fonts (OFL/Apache/UFL).\n", smallFont, bulletStyle, .secondaryLabelColor)
-                }
-            }
+            let to = issue.proposedSubstitute ?? issue.suggestedAlternative ?? "no local alternative available"
+            add("• \(from) (\(issue.missingStylesText)) → \(to)\n", bodyFont, bulletStyle)
         }
+        add("Use “Use Alternative Fonts” to review and explicitly confirm these replacements, or continue without replacement to leave the choice to the conversion engine's fallback.\n", smallFont, bodyStyle, .secondaryLabelColor)
 
-        heading("Font installation availability")
+        heading("Verified original-font installation")
         let installable = report.installableFamilies
         if installable.isEmpty {
-            add("No installable open-source fonts are available for the missing fonts. Proprietary originals are never downloaded.\n", bodyFont, bodyStyle)
+            add("No original fonts can be legally installed from verified sources. Only OFL, Apache and UFL licensed fonts from Google Fonts and Fontsource are eligible; proprietary fonts are never downloaded from unofficial sources.\n", bodyFont, bodyStyle)
         } else {
-            add("\(installable.count) open-source font\(installable.count == 1 ? "" : "s") can be installed with your permission from Google Fonts: \(installable.joined(separator: ", ")).\n", bodyFont, bodyStyle)
+            add("\(installable.count) original font family\(installable.count == 1 ? "" : "s") can be installed with your consent from verified sources (Google Fonts / Fontsource, OFL/Apache/UFL): \(installable.joined(separator: ", ")).\n", bodyFont, bodyStyle)
         }
-        let unavailable = report.unavailableIssues.count
-        if unavailable > 0 {
-            add("\(unavailable) font\(unavailable == 1 ? "" : "s") cannot be legally obtained; the suggested alternatives will only be used if you continue.\n", bodyFont, bodyStyle)
-        }
-        add("No proprietary font is ever downloaded or bundled.\n", smallFont, bodyStyle, .secondaryLabelColor)
+
+        heading("Continue without replacement")
+        add("Proceeding without installing or applying alternatives leaves the missing fonts unresolved. The conversion engine may use its own fallback font, and layout, spacing and pagination may change.\n", bodyFont, bodyStyle)
 
         if let statusMessage, !statusMessage.isEmpty {
             heading("Status")
             add(statusMessage + "\n", bodyFont, bodyStyle)
         }
-
-        heading("Warning")
-        add("Missing fonts change text width, weight, line breaks, character spacing and paragraph positioning. Continuing may change the layout compared with the original document.\n", bodyFont, bodyStyle)
-        add("Use Close to cancel the conversion, or Continue with Available Fonts to accept these differences.", smallFont, bodyStyle, .secondaryLabelColor)
-
         return output
     }
 
+    private func buildAlternativesConfirmation() -> NSAttributedString {
+        let output = NSMutableAttributedString()
+        let styles = makeStyles()
+        let bodyStyle = styles.bodyStyle
+        let bulletStyle = styles.bulletStyle
+        func add(_ text: String, _ font: NSFont, _ style: NSParagraphStyle, _ color: NSColor = .labelColor) {
+            output.append(NSAttributedString(string: text, attributes: [
+                .font: font, .foregroundColor: color, .paragraphStyle: style,
+            ]))
+        }
+        add("The following local alternatives will be used for this conversion. The original document is never modified. Alternative fonts can change character widths, line breaks, spacing and pagination.\n", styles.body, bodyStyle)
+        add("\nOriginal font → alternative font\n", styles.heading, bodyStyle)
+        for issue in report.issues {
+            let to = issue.proposedSubstitute ?? issue.suggestedAlternative ?? "No local alternative available"
+            add("• \(issue.name) (\(issue.missingStylesText)) → \(to)\n", styles.body, bulletStyle)
+            if let rationale = issue.substitutionRationale, !rationale.isEmpty {
+                add("   Matcher: \(rationale)\n", styles.small, bulletStyle, .secondaryLabelColor)
+            }
+        }
+        add("\nConfirming applies these replacements for this conversion only. You can reset remembered choices in Settings → Fonts.\n", styles.small, bodyStyle, .secondaryLabelColor)
+        if let statusMessage, !statusMessage.isEmpty {
+            add("\nStatus\n\(statusMessage)\n", styles.body, bodyStyle)
+        }
+        return output
+    }
 }
 
 /// Serialises presentation so only one font warning window can exist at a time.
@@ -614,12 +670,4 @@ public enum FontWarningPresenter {
             next.resume()
         }
     }
-}
-
-// MARK: - Testing hooks (internal)
-
-extension FontWarningDialogController {
-    var isInstalling: Bool { busy }
-    var showingSubstitutionDetails: Bool { showingSubstitutions }
-    var isFinished: Bool { finished }
 }

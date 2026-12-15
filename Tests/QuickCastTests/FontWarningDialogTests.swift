@@ -10,27 +10,42 @@ final class FontWarningDialogTests: XCTestCase {
     private func makeIssue(index: Int, installable: Bool) -> FontIssue {
         let longName = "VeryLongFontFamilyName-With-Many-Many-Segments-0001-Extended-Extended"
         let name = index % 5 == 0 ? "\(longName)-\(index)" : "MissingFont\(index)"
+        let styles: [FontStyleUsage] = index % 2 == 0 ? [.regular] : [.bold, .italic]
         if installable {
             return FontIssue(
                 name: name,
-                installCandidate: "OpenFont\(index)",
-                candidateIsSubstitute: true,
-                proposedSubstitute: "OpenFont\(index)",
-                substituteAvailable: false,
-                originalIsOpenSource: false,
-                reason: "Test reason: proprietary original, open substitute available.",
-                suggestedAlternative: "OpenFont\(index)"
+                installCandidate: "OriginalFont\(index)",
+                candidateIsSubstitute: false,
+                proposedSubstitute: "AlternativeFont\(index)",
+                substituteAvailable: true,
+                originalIsOpenSource: true,
+                reason: "Test reason: verified OFL original font is available.",
+                suggestedAlternative: "AlternativeFont\(index)",
+                substitutionRationale: "Test matcher rationale.",
+                missingStyles: styles,
+                installedStyles: [],
+                installationStatus: .notInstalled,
+                availabilityStatus: .requiresInternet,
+                sourceName: "Google Fonts",
+                sourceURL: URL(string: "https://fonts.google.com/specimen/OriginalFont\(index)"),
+                licenseName: "SIL Open Font License 1.1",
+                licenseURL: URL(string: "https://openfontlicense.org/open-font-license-official-text/")
             )
         }
         return FontIssue(
             name: name,
             installCandidate: nil,
-            candidateIsSubstitute: true,
-            proposedSubstitute: "Inter",
+            candidateIsSubstitute: false,
+            proposedSubstitute: "AlternativeFont\(index)",
             substituteAvailable: true,
             originalIsOpenSource: false,
-            reason: "Test reason: proprietary font with no legal download source.",
-            suggestedAlternative: "Inter"
+            reason: "Test reason: proprietary font with no verified download source.",
+            suggestedAlternative: "AlternativeFont\(index)",
+            substitutionRationale: "Test matcher rationale.",
+            missingStyles: styles,
+            installedStyles: [],
+            installationStatus: .notInstalled,
+            availabilityStatus: .unavailable
         )
     }
 
@@ -93,29 +108,23 @@ final class FontWarningDialogTests: XCTestCase {
     }
 
     @MainActor
-    func testAcceptedSubstitutionsAreShownButNotCountedAsBlocking() async throws {
-        let blocking = makeIssue(index: 0, installable: false)
+    func testAcceptedAlternativesAreShownButNotCountedAsBlocking() async throws {
         let accepted = makeIssue(index: 1, installable: false)
         let report = FontPreflightReport(
             documentNames: ["Test.docx"],
-            referenced: [blocking.name, accepted.name],
+            referenced: [accepted.name],
             installed: [],
             embedded: [],
-            issues: [blocking],
+            issues: [],
             acceptedIssues: [accepted]
         )
-        let controller = FontWarningDialogController(
-            report: report,
-            install: { _ in FontInstallResult() },
-            recheck: { report }
-        )
+        let controller = FontWarningDialogController(report: report, install: { _ in FontInstallResult() }, recheck: { report })
         controller.show { _ in }
-        try? await Task.sleep(nanoseconds: 150_000_000)
+        try? await Task.sleep(nanoseconds: 100_000_000)
         let textView = try XCTUnwrap(firstTextView(in: controller.window?.contentView))
-        XCTAssertTrue(textView.string.contains("Previously accepted substitutions (1)"), textView.string)
+        XCTAssertTrue(textView.string.contains("Previously accepted alternatives (1)"), textView.string)
         XCTAssertTrue(textView.string.contains(accepted.name), textView.string)
-        XCTAssertTrue(textView.string.contains("Missing fonts (1)"), textView.string)
-        XCTAssertFalse(textView.string.contains("Missing fonts (2)"), "Accepted fonts must not be counted as blocking")
+        XCTAssertTrue(controller.summaryLabel.stringValue.contains("All fonts and styles used by Test.docx are available"))
         controller.window?.performClose(nil)
     }
 
@@ -137,15 +146,11 @@ final class FontWarningDialogTests: XCTestCase {
     }
 
     @MainActor
-    func testLongFontListScrollsAndWindowStaysOnScreenAndCloses() async throws {
+    func testLongFontListScrollsShowsDetailsAndCloses() async throws {
         let screen = try screenOrSkip()
-        let report = makeReport(issueCount: 60)
+        let report = makeReport(issueCount: 60, installableCount: 3)
         var decision: FontWarningDecision?
-        let controller = FontWarningDialogController(
-            report: report,
-            install: { _ in FontInstallResult() },
-            recheck: { report }
-        )
+        let controller = FontWarningDialogController(report: report, install: { _ in FontInstallResult() }, recheck: { report })
         controller.show { decision = $0 }
         try? await Task.sleep(nanoseconds: 150_000_000)
         let window = try XCTUnwrap(controller.window)
@@ -159,18 +164,42 @@ final class FontWarningDialogTests: XCTestCase {
         let textView = try XCTUnwrap(scroll.documentView as? NSTextView)
         XCTAssertTrue(textView.string.contains("VeryLongFontFamilyName"), "Long font names must be visible")
         XCTAssertGreaterThan(textView.frame.height, scroll.contentSize.height, "Content must be taller than the viewport")
-        XCTAssertEqual(controller.closeButton.title, "Close")
-        XCTAssertEqual(controller.continueButton.title, "Continue with Available Fonts")
-        XCTAssertEqual(controller.retryButton.title, "Retry Conversion")
-        XCTAssertEqual(controller.reviewButton.title, "Review Substitutions")
-        XCTAssertTrue(controller.installButton.isHidden, "Install button must be hidden when no font is installable")
+        XCTAssertEqual(controller.closeButton.title, "Cancel")
+        XCTAssertEqual(controller.alternativesButton.title, "Use Alternative Fonts")
+        XCTAssertEqual(controller.continueButton.title, "Continue Without Replacement")
+        XCTAssertEqual(controller.installButton.title, "Install Original Fonts (3)")
+        XCTAssertFalse(controller.installButton.isHidden)
+        XCTAssertTrue(controller.installButton.isEnabled)
+        XCTAssertTrue(controller.backButton.isHidden)
+        XCTAssertTrue(controller.confirmAlternativesButton.isHidden)
+        XCTAssertTrue(textView.string.contains("Missing fonts (60)"))
+        XCTAssertTrue(textView.string.contains("missing styles"))
+        XCTAssertTrue(textView.string.contains("Installation status"))
+        XCTAssertTrue(textView.string.contains("Availability"))
+        XCTAssertTrue(textView.string.contains("Official download source"))
+        XCTAssertTrue(textView.string.contains("License"))
+        XCTAssertTrue(textView.string.contains("Google Fonts"))
+        XCTAssertTrue(textView.string.contains("SIL Open Font License 1.1"))
 
-        controller.reviewButton.performClick(nil)
-        XCTAssertTrue(controller.showingSubstitutionDetails)
-        XCTAssertEqual(controller.reviewButton.title, "Hide Substitutions")
-        XCTAssertTrue(textView.string.contains("Test reason"))
+        controller.alternativesButton.performClick(nil)
+        XCTAssertTrue(controller.showingAlternatives)
+        XCTAssertFalse(controller.textView.string.isEmpty)
+        XCTAssertTrue(controller.textView.string.contains("Original font → alternative font"))
+        XCTAssertTrue(controller.textView.string.contains(report.issues[0].name))
+        XCTAssertFalse(controller.backButton.isHidden)
+        XCTAssertFalse(controller.confirmAlternativesButton.isHidden)
+        XCTAssertTrue(controller.installButton.isHidden)
+        XCTAssertTrue(controller.alternativesButton.isHidden)
+        XCTAssertNil(decision)
 
         window.cancelOperation(nil)
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertFalse(controller.showingAlternatives, "Escape should return from alternatives confirmation")
+        XCTAssertNil(decision)
+        XCTAssertTrue(window.isVisible)
+
+        window.cancelOperation(nil)
+        try? await Task.sleep(nanoseconds: 100_000_000)
         XCTAssertEqual(decision, .cancelled)
         XCTAssertFalse(window.isVisible, "Escape/cancelOperation must close the dialog")
     }
@@ -180,18 +209,16 @@ final class FontWarningDialogTests: XCTestCase {
         let screen = try screenOrSkip()
         for count in [1, 10, 60] {
             let report = makeReport(issueCount: count)
-            let controller = FontWarningDialogController(
-                report: report,
-                install: { _ in FontInstallResult() },
-                recheck: { report }
-            )
+            let controller = FontWarningDialogController(report: report, install: { _ in FontInstallResult() }, recheck: { report })
             controller.show { _ in }
-            try? await Task.sleep(nanoseconds: 100_000_000)
+            try? await Task.sleep(nanoseconds: 80_000_000)
             let window = try XCTUnwrap(controller.window)
             XCTAssertTrue(screen.visibleFrame.contains(window.frame), "Window outside screen for \(count) fonts")
             XCTAssertLessThanOrEqual(window.frame.height, 550)
             XCTAssertLessThanOrEqual(window.frame.width, 600)
             XCTAssertGreaterThanOrEqual(window.frame.height, 300)
+            XCTAssertTrue(controller.installButton.isHidden == false)
+            XCTAssertFalse(controller.installButton.isEnabled, "No original is installable, so the option explains itself via the content")
             controller.closeButton.performClick(nil)
             XCTAssertFalse(window.isVisible)
         }
@@ -205,7 +232,7 @@ final class FontWarningDialogTests: XCTestCase {
         var decision1: FontWarningDecision?
         let controller1 = FontWarningDialogController(report: report, install: { _ in FontInstallResult() }, recheck: { report })
         controller1.show { decision1 = $0 }
-        try? await Task.sleep(nanoseconds: 100_000_000)
+        try? await Task.sleep(nanoseconds: 80_000_000)
         controller1.closeButton.performClick(nil)
         XCTAssertEqual(decision1, .cancelled)
         XCTAssertFalse(try XCTUnwrap(controller1.window).isVisible)
@@ -213,7 +240,7 @@ final class FontWarningDialogTests: XCTestCase {
         var decision2: FontWarningDecision?
         let controller2 = FontWarningDialogController(report: report, install: { _ in FontInstallResult() }, recheck: { report })
         controller2.show { decision2 = $0 }
-        try? await Task.sleep(nanoseconds: 100_000_000)
+        try? await Task.sleep(nanoseconds: 80_000_000)
         let window2 = try XCTUnwrap(controller2.window)
         window2.performClose(nil)
         try? await Task.sleep(nanoseconds: 100_000_000)
@@ -223,15 +250,11 @@ final class FontWarningDialogTests: XCTestCase {
     // MARK: - Actions
 
     @MainActor
-    func testInstallAvailableFontsAndRetryConversion() async throws {
+    func testInstallOriginalFontsAutomaticallyResumesWhenResolved() async throws {
         _ = try screenOrSkip()
         let initial = makeReport(issueCount: 2, installableCount: 1)
-        let remaining = FontPreflightReport(
-            documentNames: ["Test.docx"],
-            referenced: ["MissingFont1"],
-            installed: [],
-            embedded: [],
-            issues: [makeIssue(index: 1, installable: false)]
+        let resolved = FontPreflightReport(
+            documentNames: ["Test.docx"], referenced: ["MissingFont1"], installed: ["MissingFont1"], embedded: [], issues: []
         )
         var decision: FontWarningDecision?
         var installCalls = 0
@@ -239,45 +262,109 @@ final class FontWarningDialogTests: XCTestCase {
             report: initial,
             install: { _ in
                 installCalls += 1
-                return FontInstallResult(installedFiles: ["OpenFont0": []])
+                return FontInstallResult(installedFiles: ["OriginalFont0": []])
             },
+            recheck: { resolved }
+        )
+        controller.show { decision = $0 }
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertFalse(controller.installButton.isHidden, "Install option must be shown when originals are installable")
+        XCTAssertTrue(controller.installButton.title.hasPrefix("Install Original Fonts"))
+
+        controller.installButton.performClick(nil)
+        await waitUntil { decision != nil }
+        XCTAssertEqual(installCalls, 1)
+        XCTAssertEqual(decision, .installedAndProceed, "Conversion must resume automatically after successful installation")
+        XCTAssertEqual(controller.report.issues.count, 0)
+    }
+
+    @MainActor
+    func testInstallLeavesDialogOpenForRemainingUnavailableFonts() async throws {
+        _ = try screenOrSkip()
+        let initial = makeReport(issueCount: 1, installableCount: 1)
+        let remainingIssue = makeIssue(index: 1, installable: false)
+        let remaining = FontPreflightReport(
+            documentNames: ["Test.docx"], referenced: [remainingIssue.name], installed: [], embedded: [], issues: [remainingIssue]
+        )
+        var decision: FontWarningDecision?
+        let controller = FontWarningDialogController(
+            report: initial,
+            install: { _ in FontInstallResult(installedFiles: ["OriginalFont0": []]) },
             recheck: { remaining }
         )
         controller.show { decision = $0 }
         try? await Task.sleep(nanoseconds: 100_000_000)
-        XCTAssertFalse(controller.installButton.isHidden, "Install button must be shown when fonts are installable")
-        XCTAssertTrue(controller.installButton.title.hasPrefix("Install Available Fonts"))
-
         controller.installButton.performClick(nil)
-        await waitUntil { !controller.isInstalling }
-        XCTAssertEqual(installCalls, 1)
-        XCTAssertEqual(controller.report.issues.count, 1)
-        XCTAssertTrue(controller.installButton.isHidden, "Install button hides after resolving installable fonts")
-
-        controller.retryButton.performClick(nil)
-        await waitUntil { decision != nil }
-        XCTAssertEqual(decision, .proceed, "Retry conversion must proceed after fonts are resolved")
+        await waitUntil { !controller.isInstalling && controller.report.issues.count == 1 }
+        XCTAssertNil(decision, "The dialog must remain open while missing fonts remain")
+        XCTAssertTrue(controller.window.isVisible)
+        XCTAssertTrue(controller.textView.string.contains("No further original fonts can be legally obtained"))
+        XCTAssertFalse(controller.installButton.isEnabled)
+        controller.continueButton.performClick(nil)
+        XCTAssertEqual(decision, .continueWithoutReplacement)
     }
 
     @MainActor
-    func testRetryReportsStillMissingInstallableFonts() async throws {
+    func testInstallFailureIsReportedAndDialogStaysOpen() async throws {
         _ = try screenOrSkip()
         let report = makeReport(issueCount: 1, installableCount: 1)
         var decision: FontWarningDecision?
         let controller = FontWarningDialogController(
             report: report,
-            install: { _ in FontInstallResult() },
+            install: { _ in throw ProcessingError.failed("simulated network failure") },
             recheck: { report }
         )
         controller.show { decision = $0 }
         try? await Task.sleep(nanoseconds: 100_000_000)
-        controller.retryButton.performClick(nil)
-        await waitUntil { !controller.isInstalling }
-        XCTAssertNil(decision, "Dialog must stay open while installable fonts remain")
+        controller.installButton.performClick(nil)
+        await waitUntil { !controller.isInstalling && controller.textView.string.contains("Font installation failed") }
+        XCTAssertNil(decision)
         XCTAssertTrue(controller.window.isVisible)
-        XCTAssertTrue(controller.textView.string.contains("still installable"))
+        XCTAssertTrue(controller.textView.string.contains("simulated network failure"))
         controller.closeButton.performClick(nil)
         XCTAssertEqual(decision, .cancelled)
+    }
+
+    @MainActor
+    func testUseAlternativeFontsRequiresExplicitConfirmation() async throws {
+        _ = try screenOrSkip()
+        let report = makeReport(issueCount: 2)
+        let issue = report.issues[1]
+        var decision: FontWarningDecision?
+        let controller = FontWarningDialogController(report: report, install: { _ in FontInstallResult() }, recheck: { report })
+        controller.show { decision = $0 }
+        try? await Task.sleep(nanoseconds: 100_000_000)
+
+        controller.alternativesButton.performClick(nil)
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertTrue(controller.showingAlternatives)
+        XCTAssertNil(decision, "Opening the alternatives review must not apply them")
+        XCTAssertTrue(controller.textView.string.contains("\(issue.name) (Bold, Italic) → AlternativeFont1"))
+        XCTAssertTrue(controller.textView.string.contains("Test matcher rationale"))
+        XCTAssertTrue(controller.confirmAlternativesButton.isEnabled)
+
+        controller.backButton.performClick(nil)
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        XCTAssertFalse(controller.showingAlternatives)
+        XCTAssertNil(decision)
+
+        controller.alternativesButton.performClick(nil)
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        controller.confirmAlternativesButton.performClick(nil)
+        XCTAssertEqual(decision, .useAlternatives)
+    }
+
+    @MainActor
+    func testContinueWithoutReplacementDoesNotApplyAlternatives() async throws {
+        _ = try screenOrSkip()
+        let report = makeReport(issueCount: 1)
+        var decision: FontWarningDecision?
+        let controller = FontWarningDialogController(report: report, install: { _ in FontInstallResult() }, recheck: { report })
+        controller.show { decision = $0 }
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertTrue(controller.textView.string.contains("no replacing") || controller.textView.string.contains("without replacement") || controller.textView.string.contains("Continue without replacement"))
+        controller.continueButton.performClick(nil)
+        XCTAssertEqual(decision, .continueWithoutReplacement)
     }
 
     // MARK: - Single-window presentation
@@ -287,33 +374,29 @@ final class FontWarningDialogTests: XCTestCase {
         _ = try screenOrSkip()
         let report = makeReport(issueCount: 3)
         let present: () async -> FontWarningDecision = {
-            await FontWarningPresenter.present(
-                report: report,
-                install: { _ in FontInstallResult() },
-                recheck: { report }
-            )
+            await FontWarningPresenter.present(report: report, install: { _ in FontInstallResult() }, recheck: { report })
         }
         let first = Task { await present() }
         try? await Task.sleep(nanoseconds: 200_000_000)
-        let visibleBefore = NSApp.windows.filter { $0.title == "Missing Fonts" && $0.isVisible }.count
+        let visibleBefore = NSApp.windows.filter { $0.title == "Missing fonts detected" && $0.isVisible }.count
         XCTAssertEqual(visibleBefore, 1, "Expected exactly one font warning window")
 
         let second = Task { await present() }
         try? await Task.sleep(nanoseconds: 150_000_000)
-        let visibleDuring = NSApp.windows.filter { $0.title == "Missing Fonts" && $0.isVisible }.count
+        let visibleDuring = NSApp.windows.filter { $0.title == "Missing fonts detected" && $0.isVisible }.count
         XCTAssertEqual(visibleDuring, 1, "A second warning must wait for the first to close")
 
-        if let window = NSApp.windows.first(where: { $0.title == "Missing Fonts" && $0.isVisible }) {
+        if let window = NSApp.windows.first(where: { $0.title == "Missing fonts detected" && $0.isVisible }) {
             window.cancelOperation(nil)
         }
         try? await Task.sleep(nanoseconds: 250_000_000)
-        let visibleAfter = NSApp.windows.filter { $0.title == "Missing Fonts" && $0.isVisible }.count
+        let visibleAfter = NSApp.windows.filter { $0.title == "Missing fonts detected" && $0.isVisible }.count
         XCTAssertEqual(visibleAfter, 1, "The queued warning should appear after the first closes")
-        if let window = NSApp.windows.first(where: { $0.title == "Missing Fonts" && $0.isVisible }) {
+        if let window = NSApp.windows.first(where: { $0.title == "Missing fonts detected" && $0.isVisible }) {
             window.cancelOperation(nil)
         }
         _ = await first.value
         _ = await second.value
-        XCTAssertEqual(NSApp.windows.filter { $0.title == "Missing Fonts" && $0.isVisible }.count, 0)
+        XCTAssertEqual(NSApp.windows.filter { $0.title == "Missing fonts detected" && $0.isVisible }.count, 0)
     }
 }

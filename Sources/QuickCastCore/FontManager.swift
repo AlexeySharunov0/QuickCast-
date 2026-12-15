@@ -215,58 +215,151 @@ public enum FontManager {
 
     // MARK: - Installation
 
-    /// Installs a Google Fonts family (all available weights/styles) into ~/Library/Fonts.
+    /// Installs the original font family from its verified redistributable source. This
+    /// is the only installation entry point; substitutes are never installed here.
     @discardableResult
     public static func installFamily(_ family: String) throws -> [URL] {
-        let key = normalize(family)
-        if availableFamilies().contains(key) { return [] }
-        let faces = GoogleFontsClient.faces(for: family)
-        guard !faces.isEmpty else {
-            throw ProcessingError.failed("No legal download source found for '\(family)'.")
+        if availableFamilies().contains(normalize(family)) { return [] }
+        return try installOriginalFamily(family, requiredStyles: [])
+    }
+
+    /// Installs verified original face data, never overwriting existing font files.
+    /// When the family is partially installed, only faces for `requiredStyles` are added.
+    @discardableResult
+    static func installOriginalFamily(_ family: String, requiredStyles: Set<FontStyleUsage>) throws -> [URL] {
+        let availability = FontSourceResolver.resolve(family: family, requiredStyles: requiredStyles)
+        guard let source = availability.source, source.provides(requiredStyles.isEmpty ? source.styleSet : requiredStyles) else {
+            throw ProcessingError.failed(availability.reason ?? "No verified redistributable source was found for '\(family)'.")
         }
+        let catalog = FontCatalog.snapshot()
+        let available = conversionAvailableFamilies()
+        let index = FontLocalIndex(catalog: catalog, availableFamilies: available)
+        let localStyles = index.availableStyles(for: family)
+        let online = GoogleFontsClient.isNetworkReachable()
+
+        var faces = source.faces
+        if !requiredStyles.isEmpty {
+            // Install the original face for each required style slot, preferring the
+            // canonical weight (Regular/Italic 400, Bold/BoldItalic 700). Installing a
+            // whole family directly (installFamily) remains available with no filter.
+            faces = FontStyleUsage.ordered(requiredStyles).compactMap { style in
+                let target = (style.isBold ? 700 : 400)
+                return source.faces
+                    .filter { $0.styleUsage == style }
+                    .min { abs($0.weight - target) < abs($1.weight - target) }
+            }
+        } else if let localStyles, !localStyles.isEmpty {
+            faces = faces.filter { !localStyles.contains($0.styleUsage) }
+        }
+        if !online {
+            faces = faces.filter { FontSourceResolver.isFaceCached(source.family, $0) }
+        }
+        if faces.isEmpty {
+            // The requested style slots are already present, or all were already installed.
+            return []
+        }
+
         try FileManager.default.createDirectory(at: installDirectory, withIntermediateDirectories: true)
         var installed: [URL] = []
+        var failures: [String] = []
         var seen = Set<String>()
         for face in faces where seen.insert(face.url.absoluteString).inserted {
-            let destination = uniqueFile(
-                in: installDirectory,
-                base: "\(sanitize(family))-\(face.style)-\(face.weight)",
-                ext: "ttf"
-            )
-            let result = try FFmpegSupport.run(URL(fileURLWithPath: "/usr/bin/curl"), arguments: [
-                "-sS", "-L", "--fail", "--max-time", "120", "-o", destination.path, face.url.absoluteString,
-            ])
-            guard result.status == 0, FileManager.default.fileExists(atPath: destination.path) else {
-                try? FileManager.default.removeItem(at: destination)
+            let data: Data
+            do {
+                data = try FontSourceResolver.downloadFace(family: source.family, face: face)
+            } catch {
+                failures.append(error.localizedDescription)
                 continue
             }
-            guard let data = try? Data(contentsOf: destination), let info = parseFontInfo(data), info.family != nil || info.fullName != nil else {
-                try? FileManager.default.removeItem(at: destination)
+            guard let info = parseFontInfo(data), let internalFamily = info.family else {
+                failures.append("Downloaded font data for '\(family)' is invalid.")
+                continue
+            }
+            let parsed = normalize(internalFamily)
+            guard parsed == normalize(source.family) || parsed == normalize(family) else {
+                failures.append("Downloaded '\(family)' identified itself as '\(internalFamily)'; it was not installed.")
+                continue
+            }
+            let ext = String(data: data.prefix(4), encoding: .ascii) == "OTTO" ? "otf" : "ttf"
+            let destination = uniqueFile(
+                in: installDirectory,
+                base: "\(sanitize(source.family))-\(face.style)-\(face.weight)",
+                ext: ext
+            )
+            guard (try? data.write(to: destination, options: .atomic)) != nil else {
+                failures.append("Could not write \(destination.lastPathComponent).")
                 continue
             }
             CTFontManagerRegisterFontsForURL(destination as CFURL, .persistent, nil)
             installed.append(destination)
-            if let infoFamily = info.family {
-                lock.lock(); installedNames.insert(normalize(infoFamily)); lock.unlock()
-            }
+            lock.lock()
+            installedNames.insert(normalize(internalFamily))
+            lock.unlock()
         }
         guard !installed.isEmpty else {
-            throw ProcessingError.failed("Could not download '\(family)' from Google Fonts.")
+            throw ProcessingError.failed(failures.first ?? "Could not download '\(family)' from its verified source.")
         }
         lock.lock()
-        installedNames.insert(key)
+        installedNames.insert(normalize(family))
+        installedNames.insert(normalize(source.family))
         cachedFamilies = nil
         lock.unlock()
+
+        FontCache.rememberDownloadedFamily(source.family)
         FontCache.rememberDownloadedFamily(family)
         for url in installed {
             if let data = try? Data(contentsOf: url), let info = parseFontInfo(data), let infoFamily = info.family {
                 FontCache.rememberDownloadedFamily(infoFamily)
             }
         }
+        let previous = FontCache.quickCastInstallation(for: source.family)
+        let existingFiles = previous?.files ?? []
+        let newNames = installed.map(\.lastPathComponent)
+        FontCache.recordQuickCastInstallation(QuickCastFontInstallation(
+            family: source.family,
+            files: Array(Set(existingFiles + newNames)).sorted(),
+            sourceName: source.sourceName,
+            licenseName: source.licenseName
+        ))
         FontCatalog.invalidate()
         FontCache.clearCatalog()
         refreshFontCaches()
         return installed
+    }
+
+    // MARK: - Rollback
+
+    public static func quickCastInstalledFonts() -> [QuickCastFontInstallation] {
+        FontCache.quickCastInstallations()
+    }
+
+    /// Removes only font files that QuickCast itself installed. System, bundled and
+    /// user-installed fonts are never touched.
+    @discardableResult
+    public static func removeInstalledFont(family: String) throws -> [URL] {
+        guard let record = FontCache.quickCastInstallation(for: family) else {
+            throw ProcessingError.failed("'\(family)' is not a font installed by QuickCast.")
+        }
+        let directoryPath = installDirectory.standardizedFileURL.path
+        var removed: [URL] = []
+        for name in record.files {
+            let url = installDirectory.appendingPathComponent((name as NSString).lastPathComponent).standardizedFileURL
+            guard url.path.hasPrefix(directoryPath + "/") else { continue }
+            if FileManager.default.fileExists(atPath: url.path) {
+                CTFontManagerUnregisterFontsForURL(url as CFURL, .persistent, nil)
+                try? FileManager.default.removeItem(at: url)
+                removed.append(url)
+            }
+        }
+        FontCache.removeQuickCastInstallation(family: family)
+        lock.lock()
+        installedNames.remove(normalize(family))
+        cachedFamilies = nil
+        lock.unlock()
+        FontCatalog.invalidate()
+        FontCache.clearCatalog()
+        refreshFontCaches()
+        return removed
     }
 
     /// Re-scans font directories so LibreOffice/fontconfig see newly installed fonts.
@@ -342,7 +435,9 @@ public enum FontManager {
         }
         if let mapping = candidates[key] {
             let candidate = mapping.family
-            if available.contains(normalize(candidate)) {
+            if available.contains(normalize(candidate)),
+               substituteMeetsRequirements(family: candidate, catalog: catalog, profile: profile,
+                                            requireScriptCoverage: false) {
                 return FontSubstitutionMatch(family: candidate, score: .greatestFiniteMagnitude,
                                              rationale: mapping.proprietary ? "metric-compatible open substitute" : "open-source family")
             }
@@ -358,43 +453,79 @@ public enum FontManager {
     }
 
     private static func substituteMeetsRequirements(family: String, catalog: FontCatalogSnapshot,
-                                                    profile: FontDocumentProfile) -> Bool {
+                                                    profile: FontDocumentProfile,
+                                                    requireScriptCoverage: Bool = true) -> Bool {
         let key = normalize(family)
         let faces = catalog.faces.filter { normalize($0.family) == key }
         guard !faces.isEmpty else { return true }
-        let scripts = Set(faces.flatMap(\.coverage))
-        for script in profile.scripts where script != .emoji && !scripts.contains(script) { return false }
+        if requireScriptCoverage {
+            let scripts = Set(faces.flatMap(\.coverage))
+            for script in profile.scripts where script != .emoji && !scripts.contains(script) { return false }
+        }
         if profile.usesItalic, !faces.contains(where: \.isItalic) { return false }
         if profile.usesBold, !faces.contains(where: { $0.weight >= 600 || $0.styleName.lowercased().contains("bold") }) { return false }
         return true
     }
 
     /// Font aliases for LibreOffice/fontconfig: embedded declared names mapped to their
-    /// internal family and every genuinely missing family mapped to the same local
-    /// substitute the preflight dialog presented.
-    public static func conversionAliases(for url: URL) -> [String: [String]] {
+    /// internal family, PostScript/full-name aliases mapped to the installed family, and
+    /// every genuinely missing font/style mapped to the same local alternative that the
+    /// preflight dialog presents. When `applyAlternatives` is false (the user explicitly
+    /// chose "Continue Without Replacement") only embedded/equivalent-name mappings are
+    /// emitted; missing-font aliases are left to the engine's own fallback.
+    public static func conversionAliases(for url: URL, applyAlternatives: Bool = true) -> [String: [String]] {
         let format = FileTypeDetector.specificFormat(of: url)
         guard FileFormatRegistry.category(format) == .document else { return [:] }
-        let referenced = FontAudit.referencedFonts(in: url)
+        let audit = FontAudit.audit(in: url)
         let embedded = embeddedFontInfo(for: url)
         var aliases: [String: [String]] = [:]
         let available = conversionAvailableFamilies()
+        let catalog = FontCatalog.snapshot()
+        let index = FontLocalIndex(catalog: catalog, availableFamilies: available)
+
         for (declared, internalFamily) in embedded.aliases {
             let internallyEmbedded = embedded.usableNames.contains { normalize($0) == normalize(internalFamily) }
             if internallyEmbedded || available.contains(normalize(internalFamily)) {
                 aliases[declared] = [internalFamily]
             }
         }
-        let missing = referenced.filter { name in
-            let key = normalize(name)
-            return !available.contains(key) && !embedded.usableNames.contains(where: { normalize($0) == key })
+
+        // A PostScript or full font name that maps to an installed family is the same
+        // font under another internal name, not a substitution.
+        for name in audit.referenced {
+            if let resolution = index.resolve(name), resolution.isAlias {
+                aliases[name] = [resolution.family]
+            }
+        }
+
+        var missing: [(name: String, styles: Set<FontStyleUsage>)] = []
+        for (family, styles) in audit.usages {
+            let key = normalize(family)
+            if embedded.usableNames.contains(where: { normalize($0) == key }) { continue }
+            if let resolution = index.resolve(family) {
+                if resolution.isAlias { continue }
+                let localStyles = index.availableStyles(for: resolution.family)
+                let leftover = styles.subtracting(localStyles ?? styles)
+                if leftover.isEmpty { continue }
+                missing.append((family, leftover))
+            } else {
+                missing.append((family, styles.isEmpty ? [.regular] : styles))
+            }
         }
         guard !missing.isEmpty else { return aliases }
+        guard applyAlternatives else { return aliases }
         let profile = FontDocumentProfile.analyze(url: url)
-        let catalog = FontCatalog.snapshot()
-        for name in missing {
-            if let match = localSubstitute(for: name, available: available, catalog: catalog, profile: profile) {
-                aliases[name] = [match.family]
+        for item in missing {
+            let styleRequirements = FontStyleRequirements(
+                usesBold: item.styles.contains(where: \.isBold),
+                usesItalic: item.styles.contains(where: \.isItalic)
+            )
+            let issueProfile = FontDocumentProfile(scripts: profile.scripts,
+                                                   usesBold: styleRequirements.usesBold,
+                                                   usesItalic: styleRequirements.usesItalic)
+            if let match = localSubstitute(for: item.name, available: available,
+                                           catalog: catalog, profile: issueProfile) {
+                aliases[item.name] = [match.family]
             }
         }
         return aliases
@@ -727,6 +858,12 @@ public enum FontManager {
     }
 
     // MARK: - SFNT parsing
+
+    /// Validates SFNT container bounds and required tables so downloaded or embedded
+    /// font data is never installed/used just because its header looked plausible.
+    public static func isValidFontData(_ data: Data) -> Bool {
+        isValidSFNT(data)
+    }
 
     public static func parseFontInfo(_ data: Data) -> FontFileInfo? {
         guard data.count >= 12 else { return nil }

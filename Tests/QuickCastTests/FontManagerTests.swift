@@ -9,9 +9,19 @@ final class FontManagerTests: XCTestCase {
         tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("QuickCastFontTests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        FontCache.configureForTesting(directory: tempDir.appendingPathComponent("Fonts", isDirectory: true))
+        FontCatalog.invalidate()
+        FontManager.invalidateAvailableFamiliesCache()
+        GoogleFontsClient.clearCaches()
+        GoogleFontsClient.networkReachableOverride = nil
     }
 
     override func tearDownWithError() throws {
+        GoogleFontsClient.networkReachableOverride = nil
+        GoogleFontsClient.clearCaches()
+        FontCache.configureForTesting(directory: nil)
+        FontCatalog.invalidate()
+        FontManager.invalidateAvailableFamiliesCache()
         try? FileManager.default.removeItem(at: tempDir)
     }
 
@@ -44,7 +54,7 @@ final class FontManagerTests: XCTestCase {
         return result?.status == 0
     }
 
-    private func makeDOCX(font: String, text: String, extraFiles: [String: Data] = [:], extraDirectories: [String] = []) throws -> URL {
+    private func makeDOCX(font: String, text: String, extraFiles: [String: Data] = [:], extraDirectories: [String] = [], styles: [FontStyleUsage] = [.regular]) throws -> URL {
         let directory = tempDir.appendingPathComponent("docx-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory.appendingPathComponent("_rels"), withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: directory.appendingPathComponent("word"), withIntermediateDirectories: true)
@@ -63,10 +73,15 @@ final class FontManagerTests: XCTestCase {
         <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
         </Relationships>
         """
+        let runs = styles.map { style -> String in
+            let bold = style.isBold ? "<w:b/>" : ""
+            let italic = style.isItalic ? "<w:i/>" : ""
+            return "<w:r><w:rPr><w:rFonts w:ascii=\"\(font)\" w:hAnsi=\"\(font)\"/>\(bold)\(italic)</w:rPr><w:t>\(text) \(style.displayName)</w:t></w:r>"
+        }.joined()
         let document = """
         <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
         <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-        <w:body><w:p><w:r><w:rPr><w:rFonts w:ascii="\(font)" w:hAnsi="\(font)"/></w:rPr><w:t>\(text)</w:t></w:r></w:p></w:body>
+        <w:body><w:p>\(runs)</w:p></w:body>
         </w:document>
         """
         try contentTypes.write(to: directory.appendingPathComponent("[Content_Types].xml"), atomically: true, encoding: .utf8)
@@ -109,20 +124,22 @@ final class FontManagerTests: XCTestCase {
     func testMissingGoogleFontIsDownloadedWithWeightsAndStyles() throws {
         try XCTSkipUnless(networkAvailable(), "No network for Google Fonts")
         let family = "Lora"
-        if !FontManager.isAvailable(family) {
-            let docx = try makeDOCX(font: family, text: "Lora font sample")
+        let wasInstalled = FontManager.isAvailable(family)
+        if !wasInstalled {
+            let docx = try makeDOCX(font: family, text: "Lora font sample", styles: [.regular, .bold, .italic])
             let report = FontManager.preflightFonts(for: docx)
             XCTAssertTrue(report.issues.contains { $0.name == family && $0.isInstallable }, "Report: \(report.issues)")
             let result = FontManager.installAvailableFonts(for: report)
             XCTAssertNotNil(result.installedFiles[family], "Install result: \(result)")
+            XCTAssertTrue(FontManager.isAvailable(family), "\(family) should be available after installation")
+            let files = try FileManager.default.contentsOfDirectory(atPath: FontManager.installDirectory.path)
+                .filter { $0.lowercased().hasPrefix("lora-") }
+            XCTAssertTrue(files.contains { $0.contains("normal-400") }, "Regular weight missing: \(files)")
+            XCTAssertTrue(files.contains { $0.contains("normal-700") }, "Bold weight missing: \(files)")
+            XCTAssertTrue(files.contains { $0.contains("italic-400") }, "Italic style missing: \(files)")
+        } else {
+            XCTAssertTrue(FontManager.isAvailable(family))
         }
-        XCTAssertTrue(FontManager.isAvailable(family), "\(family) should be available after installation")
-        let files = try FileManager.default.contentsOfDirectory(atPath: FontManager.installDirectory.path)
-            .filter { $0.lowercased().hasPrefix("lora-") }
-        XCTAssertFalse(files.isEmpty, "No Lora font files installed")
-        XCTAssertTrue(files.contains { $0.contains("normal-400") }, "Regular weight missing: \(files)")
-        XCTAssertTrue(files.contains { $0.contains("normal-700") }, "Bold weight missing: \(files)")
-        XCTAssertTrue(files.contains { $0.contains("italic-400") }, "Italic style missing: \(files)")
     }
 
     func testLibreOfficeRecognizesInstalledFontAndPDFEmbedsIt() throws {

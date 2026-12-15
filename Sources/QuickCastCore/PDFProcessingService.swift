@@ -10,50 +10,7 @@ import Vision
 /// a new file (never overwrites the original).
 public enum PDFProcessingService {
 
-    // MARK: - Merge / split / rearrange
-
-    public static func merge(_ urls: [URL]) throws -> URL {
-        guard urls.count >= 2 else { throw ProcessingError.failed("Merge needs at least two PDFs") }
-        let merged = PDFDocument()
-        for url in urls {
-            guard let source = PDFDocument(url: url) else {
-                throw ProcessingError.failed("Could not read PDF: \(url.lastPathComponent)")
-            }
-            for index in 0..<source.pageCount {
-                guard let page = source.page(at: index) else { continue }
-                merged.insert(page, at: merged.pageCount)
-            }
-        }
-        let output = unique(urls[0], suffix: "merged", ext: "pdf")
-        guard merged.write(to: output) else { throw ProcessingError.failed("Could not write merged PDF") }
-        return output
-    }
-
-    /// Splits a PDF into one file per page range (0-based inclusive page indices).
-    public static func split(_ url: URL, ranges: [ClosedRange<Int>]) throws -> [URL] {
-        guard let document = PDFDocument(url: url) else {
-            throw ProcessingError.failed("Could not read PDF: \(url.lastPathComponent)")
-        }
-        var outputs: [URL] = []
-        for (part, range) in ranges.enumerated() {
-            let partDocument = PDFDocument()
-            for index in range where index >= 0 && index < document.pageCount {
-                guard let page = document.page(at: index) else { continue }
-                partDocument.insert(page, at: partDocument.pageCount)
-            }
-            let output = unique(url, suffix: "part\(part + 1)", ext: "pdf")
-            guard partDocument.write(to: output) else { throw ProcessingError.failed("Could not write split PDF") }
-            outputs.append(output)
-        }
-        return outputs
-    }
-
-    public static func splitEveryPage(_ url: URL) throws -> [URL] {
-        guard let document = PDFDocument(url: url) else {
-            throw ProcessingError.failed("Could not read PDF: \(url.lastPathComponent)")
-        }
-        return try split(url, ranges: (0..<document.pageCount).map { $0...$0 })
-    }
+    // MARK: - Page arrangement
 
     public static func reorder(_ url: URL, order: [Int]) throws -> URL {
         guard let document = PDFDocument(url: url) else {
@@ -82,19 +39,6 @@ public enum PDFProcessingService {
         }
         let output = unique(url, suffix: "trimmed", ext: "pdf")
         guard result.write(to: output) else { throw ProcessingError.failed("Could not write PDF") }
-        return output
-    }
-
-    public static func rotate(_ url: URL, angleDegrees: Int, pages: Set<Int>? = nil) throws -> URL {
-        guard let document = PDFDocument(url: url) else {
-            throw ProcessingError.failed("Could not read PDF: \(url.lastPathComponent)")
-        }
-        for index in 0..<document.pageCount {
-            if let pages, !pages.contains(index) { continue }
-            document.page(at: index)?.rotation += angleDegrees
-        }
-        let output = unique(url, suffix: "rotated", ext: "pdf")
-        guard document.write(to: output) else { throw ProcessingError.failed("Could not write rotated PDF") }
         return output
     }
 
@@ -139,31 +83,6 @@ public enum PDFProcessingService {
         }
         let output = unique(url, suffix: "numbered", ext: "pdf")
         guard document.write(to: output) else { throw ProcessingError.failed("Could not write numbered PDF") }
-        return output
-    }
-
-    /// Places a signature image onto a page. `rect` uses normalized (0...1) coordinates
-    /// with a top-left origin; it is mapped into PDF space.
-    public static func sign(_ url: URL, signatureImage: URL, pageIndex: Int, rect: CGRect) throws -> URL {
-        guard let document = PDFDocument(url: url) else {
-            throw ProcessingError.failed("Could not read PDF: \(url.lastPathComponent)")
-        }
-        guard let image = NSImage(contentsOf: signatureImage) else {
-            throw ProcessingError.failed("Could not read signature image")
-        }
-        guard let page = document.page(at: pageIndex) else {
-            throw ProcessingError.failed("Invalid page index")
-        }
-        let bounds = page.bounds(for: .mediaBox)
-        let box = CGRect(
-            x: rect.minX * bounds.width,
-            y: (1 - rect.maxY) * bounds.height,
-            width: rect.width * bounds.width,
-            height: rect.height * bounds.height
-        )
-        page.addAnnotation(SignatureAnnotation(bounds: box, image: image))
-        let output = unique(url, suffix: "signed", ext: "pdf")
-        guard document.write(to: output) else { throw ProcessingError.failed("Could not write signed PDF") }
         return output
     }
 
@@ -268,33 +187,39 @@ public enum PDFProcessingService {
         guard let document = PDFDocument(url: url) else {
             throw ProcessingError.failed("Could not read PDF: \(url.lastPathComponent)")
         }
-        return document.string ?? ""
+        guard !document.isLocked else {
+            throw ProcessingError.failed("This PDF is password-protected. Unlock it first, then extract text.")
+        }
+        return (0..<document.pageCount).compactMap { document.page(at: $0)?.string }.joined(separator: "\n\n")
+    }
+
+    /// OCRs one PDF page with Vision (automatic language detection). Returns text in
+    /// reading order. Shared by the OCR action and the universal Extract Text service.
+    public static func ocrPage(_ page: PDFPage, dpi: CGFloat = 200) throws -> String {
+        let bounds = page.bounds(for: .mediaBox)
+        let scale = dpi / 72.0
+        let size = NSSize(width: bounds.width * scale, height: bounds.height * scale)
+        let thumbnail = page.thumbnail(of: size, for: .mediaBox)
+        guard let cgImage = thumbnail.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            throw ProcessingError.failed("Could not render PDF page for OCR.")
+        }
+        return try OCRService.recognize(cgImage: cgImage)
     }
 
     public static func ocr(_ url: URL) throws -> String {
         guard let document = PDFDocument(url: url) else {
             throw ProcessingError.failed("Could not read PDF: \(url.lastPathComponent)")
         }
-        var result = ""
+        guard !document.isLocked else {
+            throw ProcessingError.failed("This PDF is password-protected. Unlock it first, then OCR it.")
+        }
+        var result: [String] = []
         for index in 0..<document.pageCount {
             guard let page = document.page(at: index) else { continue }
-            let bounds = page.bounds(for: .mediaBox)
-            let scale = 200.0 / 72.0
-            let size = NSSize(width: bounds.width * scale, height: bounds.height * scale)
-            let thumbnail = page.thumbnail(of: size, for: .mediaBox)
-            guard let cgImage = thumbnail.cgImage(forProposedRect: nil, context: nil, hints: nil) else { continue }
-            let request = VNRecognizeTextRequest()
-            request.recognitionLevel = .accurate
-            let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
-            try handler.perform([request])
-            for observation in request.results ?? [] {
-                if let candidate = observation.topCandidates(1).first {
-                    result += candidate.string + "\n"
-                }
-            }
-            result += "\n"
+            let text = try ocrPage(page)
+            if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { result.append(text) }
         }
-        return result
+        return result.joined(separator: "\n\n")
     }
 
     public static func pageCount(_ url: URL) -> Int {
@@ -320,27 +245,5 @@ public enum PDFProcessingService {
             counter += 1
         }
         return url
-    }
-}
-
-/// A PDF annotation that draws an image (used to place signatures).
-private final class SignatureAnnotation: PDFAnnotation {
-    private let signature: NSImage
-
-    init(bounds: CGRect, image: NSImage) {
-        self.signature = image
-        super.init(bounds: bounds, forType: .stamp, withProperties: nil)
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func draw(with box: PDFDisplayBox, in context: CGContext) {
-        if let cgImage = signature.cgImage(forProposedRect: nil, context: nil, hints: nil) {
-            context.saveGState()
-            context.draw(cgImage, in: bounds)
-            context.restoreGState()
-        }
     }
 }

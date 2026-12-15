@@ -7,7 +7,7 @@ public enum FileFormat: String, CaseIterable, Sendable {
     // PDF & ebooks
     case pdf, epub, mobi, azw3
     // Documents
-    case doc, docx, docm, rtf, odt, txt, md, pages, html, xml, csv
+    case doc, docx, docm, rtf, odt, txt, md, pages, numbers, keynote, html, xml, csv
     case xls, xlsx, xlsm, ods, ppt, pptx, pptm, odp
     // Audio
     case mp3, wav, m4a, aac, flac, aiff, ogg, opus, wma, caf
@@ -87,6 +87,8 @@ public enum FileFormatRegistry {
         .txt: ["txt", "text"],
         .md: ["md", "markdown"],
         .pages: ["pages"],
+        .numbers: ["numbers"],
+        .keynote: ["keynote", "key"],
         .html: ["html", "htm", "xhtml"],
         .xml: ["xml", "plist"],
         .csv: ["csv"],
@@ -159,7 +161,7 @@ public enum FileFormatRegistry {
             return .image
         case .pdf:
             return .pdf
-        case .epub, .mobi, .azw3, .doc, .docx, .docm, .rtf, .odt, .txt, .md, .pages, .html, .xml, .csv,
+        case .epub, .mobi, .azw3, .doc, .docx, .docm, .rtf, .odt, .txt, .md, .pages, .numbers, .keynote, .html, .xml, .csv,
              .xls, .xlsx, .xlsm, .ods, .ppt, .pptx, .pptm, .odp,
              .json, .yaml, .toml, .sql, .log, .ini, .source, .shell:
             return .document

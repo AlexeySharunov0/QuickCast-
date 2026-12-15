@@ -28,6 +28,10 @@ public struct TextExtractionBatchResult: Sendable {
 /// are extracted recursively, and ebooks are parsed (EPUB/MOBI).
 public enum TextExtractionService {
 
+    /// Test hook: when false, modern iWork files report the Automation limitation
+    /// instead of launching Pages/Numbers/Keynote during automated tests.
+    static var iWorkAutomationEnabled = true
+
     // MARK: - Availability
 
     public static func supports(_ format: FileFormat) -> Bool {
@@ -36,6 +40,8 @@ public enum TextExtractionService {
             return true
         case .doc, .docx, .docm, .rtf, .odt:
             return true
+        case .pages, .numbers, .keynote:
+            return iWorkSpec(for: format) != nil && iWorkAppInstalled(format)
         case .xls, .xlsx, .xlsm, .ods:
             return true
         case .ppt, .pptx, .pptm, .odp:
@@ -77,6 +83,8 @@ public enum TextExtractionService {
             result = TextExtractionResult(text: stripMarkup(try readText(url)), engine: "XML")
         case .doc, .docx, .docm, .rtf, .odt:
             result = try extractWord(url: url, format: format)
+        case .pages, .numbers, .keynote:
+            result = try extractIWork(url: url, format: format)
         case .xls, .xlsx, .xlsm, .ods:
             result = try extractSpreadsheet(url: url, format: format)
         case .ppt, .pptx, .pptm, .odp:
@@ -111,11 +119,15 @@ public enum TextExtractionService {
     }
 
     /// Writes extracted text to a new `.txt` file next to the source.
+    public static func saveExtractedText(_ text: String, for source: URL) throws -> URL {
+        let output = DocumentConversionService.uniqueOutputURL(for: source, ext: "txt")
+        try text.write(to: output, atomically: true, encoding: .utf8)
+        return output
+    }
+
     public static func extractToFile(_ url: URL) throws -> URL {
         let result = try extract(from: url)
-        let output = DocumentConversionService.uniqueOutputURL(for: url, ext: "txt")
-        try result.text.write(to: output, atomically: true, encoding: .utf8)
-        return output
+        return try saveExtractedText(result.text, for: url)
     }
 
     /// Extracts text from many files independently; reports per-file failures.
@@ -151,6 +163,14 @@ public enum TextExtractionService {
         text = text.replacingOccurrences(of: "(?is)<(script|style)[^>]*>.*?</\\1>", with: " ", options: .regularExpression)
         text = text.replacingOccurrences(of: "(?s)<!--.*?-->", with: " ", options: .regularExpression)
         text = text.replacingOccurrences(of: "(?i)<br\\s*/?>", with: "\n", options: .regularExpression)
+        for level in 1...6 {
+            let hashes = String(repeating: "#", count: level)
+            text = text.replacingOccurrences(
+                of: "(?is)<h\(level)[^>]*>(.*?)</h\(level)>",
+                with: "\\n\(hashes) $1\\n", options: .regularExpression
+            )
+        }
+        text = text.replacingOccurrences(of: "(?i)<li\\b[^>]*>", with: "\\n- ", options: .regularExpression)
         text = text.replacingOccurrences(of: "(?i)</(p|div|li|tr|h[1-6]|section|article|blockquote)>", with: "\n", options: .regularExpression)
         text = text.replacingOccurrences(of: "(?i)</t[dh]>", with: "\t", options: .regularExpression)
         text = text.replacingOccurrences(of: "(?s)<[^>]+>", with: "", options: .regularExpression)
@@ -198,14 +218,37 @@ public enum TextExtractionService {
         guard let document = PDFDocument(url: url) else {
             throw ProcessingError.failed("Could not read PDF: \(url.lastPathComponent)")
         }
-        var text = document.string ?? ""
-        var engine = "PDFKit"
+        guard !document.isLocked else {
+            throw ProcessingError.failed("This PDF is password-protected. Unlock it first, then extract text.")
+        }
+        var pageTexts: [String] = []
+        var ocrPages = 0
+        for index in 0..<document.pageCount {
+            guard let page = document.page(at: index) else { continue }
+            let embedded = page.string ?? ""
+            if embedded.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                // This page is a scan or otherwise has no text layer; OCR only this page
+                // so mixed digital/scanned PDFs keep their digital text and reading order.
+                let ocr = try PDFProcessingService.ocrPage(page)
+                ocrPages += 1
+                if !ocr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    pageTexts.append(ocr)
+                }
+            } else {
+                pageTexts.append(embedded)
+            }
+        }
+        let text = pageTexts.joined(separator: "\n\n")
+        let engine: String
         var warnings: [String] = []
-        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            // Scanned PDF: OCR every page with Vision.
-            text = try PDFProcessingService.ocr(url)
+        if ocrPages == 0 {
+            engine = "PDFKit"
+        } else if ocrPages == document.pageCount {
             engine = "PDFKit + Vision OCR"
-            warnings.append("No embedded text layer; pages were OCR'd with Vision.")
+            warnings.append("\(ocrPages) page(s) had no embedded text layer and were OCR'd with Vision.")
+        } else {
+            engine = "PDFKit + Vision OCR (partial)"
+            warnings.append("\(ocrPages) scanned page(s) were OCR'd with Vision; pages with a text layer were read directly.")
         }
         return TextExtractionResult(text: text, engine: engine, warnings: warnings)
     }
@@ -312,6 +355,11 @@ public enum TextExtractionService {
         return XMLTextCollector.odf().parse(data)
     }
 
+    private static func odfSpreadsheetText(_ url: URL) throws -> String {
+        guard let data = zipData(url, "content.xml") else { return "" }
+        return XMLTextCollector.odfSpreadsheet().parse(data)
+    }
+
     private static func textutilText(_ url: URL) -> String? {
         guard let result = try? FFmpegSupport.run(URL(fileURLWithPath: "/usr/bin/textutil"), arguments: ["-convert", "txt", "-stdout", url.path]),
               result.status == 0 else { return nil }
@@ -389,7 +437,7 @@ public enum TextExtractionService {
             throw ProcessingError.failed("Could not extract text from \(url.lastPathComponent).")
         case .ods:
             _ = try requireZip(url)
-            if let text = try? odfText(url), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if let text = try? odfSpreadsheetText(url), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 return TextExtractionResult(text: text, engine: "ODF")
             }
             throw ProcessingError.failed("Could not extract text from \(url.lastPathComponent).")
@@ -488,6 +536,154 @@ public enum TextExtractionService {
             }
         }
         return sections.joined(separator: "\n\n")
+    }
+
+    // MARK: - Apple iWork (Pages, Numbers, Keynote)
+
+    private struct IWorkSpec {
+        let appName: String
+        let exportFormat: String
+        let outputExtension: String
+    }
+
+    private static func iWorkSpec(for format: FileFormat) -> IWorkSpec? {
+        switch format {
+        case .pages: return IWorkSpec(appName: "Pages", exportFormat: "Microsoft Word", outputExtension: "docx")
+        case .numbers: return IWorkSpec(appName: "Numbers", exportFormat: "Microsoft Excel", outputExtension: "xlsx")
+        case .keynote: return IWorkSpec(appName: "Keynote", exportFormat: "Microsoft PowerPoint", outputExtension: "pptx")
+        default: return nil
+        }
+    }
+
+    private static func iWorkAppInstalled(_ format: FileFormat) -> Bool {
+        guard let spec = iWorkSpec(for: format) else { return false }
+        return FileManager.default.fileExists(atPath: "/Applications/\(spec.appName).app")
+    }
+
+    static func extractIWork(url: URL, format: FileFormat) throws -> TextExtractionResult {
+        // Legacy XML-based iWork packages (no .iwa streams) can be read directly without
+        // launching any application.
+        if let entries = zipEntries(url) {
+            let hasIWA = entries.contains { $0.lowercased().hasSuffix(".iwa") }
+            if !hasIWA {
+                var parts: [String] = []
+                for entry in entries where ["xml", "apxl"].contains((entry as NSString).pathExtension.lowercased()) {
+                    let lower = entry.lowercased()
+                    if lower.contains("metadata") || lower.contains("preview") || lower.contains("thumbnail") { continue }
+                    guard let data = zipData(url, entry) else { continue }
+                    let raw = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
+                    let text = stripMarkup(raw)
+                    if !text.isEmpty { parts.append(text) }
+                }
+                let combined = parts.joined(separator: "\n\n")
+                if !combined.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return TextExtractionResult(text: combined, engine: "iWork XML")
+                }
+            }
+        }
+
+        guard let spec = iWorkSpec(for: format) else {
+            throw ProcessingError.unsupported("Unsupported iWork format.")
+        }
+        guard iWorkAppInstalled(format) else {
+            throw ProcessingError.failed("\(spec.appName) is required to extract text from modern \(format.displayName) files. Install \(spec.appName) and try again.")
+        }
+        guard iWorkAutomationEnabled else {
+            throw ProcessingError.failed("Extracting text from \(format.displayName) requires the \(spec.appName) app and Automation permission (System Settings → Privacy & Security → Automation).")
+        }
+
+        let temp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("QuickCast-iWork-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        // Open a private copy so the user's original document (and any already-open
+        // document) is never closed, exported over, or modified.
+        let copy = temp.appendingPathComponent("input.\(url.pathExtension.lowercased())")
+        try FileManager.default.copyItem(at: url, to: copy)
+        let output = temp.appendingPathComponent("output.\(spec.outputExtension)")
+
+        let script = """
+        on run argv
+            set inPath to item 1 of argv
+            set outPath to item 2 of argv
+            tell application "\(spec.appName)"
+                set theDoc to open POSIX file inPath
+                try
+                    export theDoc to POSIX file outPath as \(spec.exportFormat)
+                on error errMsg number errNum
+                    close theDoc saving no
+                    error errMsg number errNum
+                end try
+                close theDoc saving no
+            end tell
+        end run
+        """
+        let result = runWithTimeout(URL(fileURLWithPath: "/usr/bin/osascript"), arguments: ["-e", script, copy.path, output.path], timeout: 90)
+        guard result.status == 0 else {
+            let stderr = String(data: result.stderr, encoding: .utf8) ?? ""
+            let stdout = String(data: result.stdout, encoding: .utf8) ?? ""
+            let message = (stderr + "\n" + stdout).trimmingCharacters(in: .whitespacesAndNewlines)
+            if message.contains("-1743") || message.localizedCaseInsensitiveContains("not authorized")
+                || message.localizedCaseInsensitiveContains("not allowed to send apple events")
+                || message.localizedCaseInsensitiveContains("automation") {
+                throw ProcessingError.failed("\(spec.appName) export needs permission. Allow QuickCast to control \(spec.appName) in System Settings → Privacy & Security → Automation, then try Extract Text again.")
+            }
+            throw ProcessingError.failed("\(spec.appName) could not export \(url.lastPathComponent): \(message.isEmpty ? "unknown export error" : message)")
+        }
+        guard FileManager.default.fileExists(atPath: output.path) else {
+            throw ProcessingError.failed("\(spec.appName) produced no export for \(url.lastPathComponent).")
+        }
+        let extracted: TextExtractionResult
+        switch format {
+        case .pages:
+            extracted = try extractWord(url: output, format: .docx)
+        case .numbers:
+            extracted = try extractSpreadsheet(url: output, format: .xlsx)
+        case .keynote:
+            extracted = try extractPresentation(url: output, format: .pptx)
+        default:
+            throw ProcessingError.unsupported("Unsupported iWork format.")
+        }
+        return TextExtractionResult(text: extracted.text, engine: "\(spec.appName) → OOXML", warnings: extracted.warnings)
+    }
+
+    private struct ProcessResult {
+        let status: Int32
+        let stdout: Data
+        let stderr: Data
+    }
+
+    private static func runWithTimeout(_ executable: URL, arguments: [String], timeout: TimeInterval) -> ProcessResult {
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = arguments
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        process.standardOutput = outPipe
+        process.standardError = errPipe
+        do {
+            try process.run()
+        } catch {
+            return ProcessResult(status: -1, stdout: Data(error.localizedDescription.utf8), stderr: Data())
+        }
+        let deadline = Date().addingTimeInterval(timeout)
+        while process.isRunning && Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        var timedOut = false
+        if process.isRunning {
+            timedOut = true
+            process.terminate()
+            process.waitUntilExit()
+        }
+        let stdout = outPipe.fileHandleForReading.readDataToEndOfFile()
+        let stderr = errPipe.fileHandleForReading.readDataToEndOfFile()
+        if timedOut {
+            var message = stderr
+            message.append(Data("\nTimed out waiting for the iWork export.".utf8))
+            return ProcessResult(status: -2, stdout: stdout, stderr: message)
+        }
+        return ProcessResult(status: process.terminationStatus, stdout: stdout, stderr: stderr)
     }
 
     // MARK: - Ebooks
@@ -814,13 +1010,16 @@ private final class XMLTextCollector: NSObject, XMLParserDelegate {
     private let rowLocals: Set<String>
     private let newlineLocals: Set<String>
     private let tabLocals: Set<String>
+    private let includeTableNames: Bool
     private var buffer = ""
     private var current = ""
     private var depth = 0
 
     private init(captureAll: Bool, textLocals: Set<String>, paragraphLocals: Set<String>,
-                 cellLocals: Set<String>, rowLocals: Set<String>, newlineLocals: Set<String>, tabLocals: Set<String>) {
+                 cellLocals: Set<String>, rowLocals: Set<String>, newlineLocals: Set<String>, tabLocals: Set<String>,
+                 includeTableNames: Bool = false) {
         self.captureAll = captureAll
+        self.includeTableNames = includeTableNames
         self.textLocals = textLocals
         self.paragraphLocals = paragraphLocals
         self.cellLocals = cellLocals
@@ -840,6 +1039,12 @@ private final class XMLTextCollector: NSObject, XMLParserDelegate {
                          newlineLocals: ["line-break"], tabLocals: ["tab"])
     }
 
+    static func odfSpreadsheet() -> XMLTextCollector {
+        XMLTextCollector(captureAll: true, textLocals: [], paragraphLocals: ["p", "h"],
+                         cellLocals: ["table-cell"], rowLocals: ["table-row"],
+                         newlineLocals: ["line-break"], tabLocals: ["tab"], includeTableNames: true)
+    }
+
     func parse(_ data: Data) -> String {
         let parser = XMLParser(data: data)
         parser.delegate = self
@@ -857,6 +1062,10 @@ private final class XMLTextCollector: NSObject, XMLParserDelegate {
 
     func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName qName: String?, attributes attributeDict: [String: String] = [:]) {
         let local = localName(elementName)
+        if includeTableNames, local == "table" {
+            let name = attributeDict["table:name"] ?? attributeDict["name"] ?? ""
+            if !name.isEmpty { buffer += "\nSheet: \(name)\n" }
+        }
         if newlineLocals.contains(local) { buffer += "\n" }
         if tabLocals.contains(local) { buffer += "\t" }
         if !captureAll && textLocals.contains(local) {

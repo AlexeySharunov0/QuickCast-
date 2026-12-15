@@ -1,7 +1,7 @@
 import AppKit
 
-/// Reusable modal input prompts (text, number, quality slider, file/folder pickers,
-/// password, confirmation). All run on the main actor.
+/// Reusable modal input prompts (text, number, quality slider, password, confirmation).
+/// All run on the main actor.
 @MainActor
 enum Prompts {
     static func askText(_ title: String, question: String, defaultValue: String = "") -> String? {
@@ -38,28 +38,6 @@ enum Prompts {
         NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertFirstButtonReturn else { return nil }
         return slider.doubleValue
-    }
-
-    static func chooseDirectory() -> URL? {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.prompt = "Choose"
-        NSApp.activate(ignoringOtherApps: true)
-        guard panel.runModal() == .OK else { return nil }
-        return panel.url
-    }
-
-    static func chooseFile() -> URL? {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.prompt = "Choose"
-        NSApp.activate(ignoringOtherApps: true)
-        guard panel.runModal() == .OK else { return nil }
-        return panel.url
     }
 
     static func askPassword(_ title: String) -> String? {

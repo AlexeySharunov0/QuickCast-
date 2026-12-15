@@ -1,5 +1,26 @@
 import Foundation
 
+public struct QuickCastFontInstallation: Codable, Sendable, Identifiable, Equatable {
+    public let family: String
+    /// File names inside `~/Library/Fonts` that QuickCast installed. Only these files
+    /// are ever removed by rollback; system/user fonts are never touched.
+    public let files: [String]
+    public let sourceName: String?
+    public let licenseName: String?
+    public let installedAt: Date
+
+    public var id: String { family.lowercased() }
+
+    public init(family: String, files: [String], sourceName: String?, licenseName: String?,
+                installedAt: Date = Date()) {
+        self.family = family
+        self.files = files
+        self.sourceName = sourceName
+        self.licenseName = licenseName
+        self.installedAt = installedAt
+    }
+}
+
 public struct FontCacheSummary: Sendable {
     public let faceCount: Int
     public let familyCount: Int
@@ -24,6 +45,24 @@ public enum FontCache {
         var googleAvailability: [String: Bool] = [:]
         var acceptedSubstitutions: [String: String] = [:]
         var downloadedFamilies: [String] = []
+        var verifiedFontSources: [String: VerifiedFontSource] = [:]
+        var fontSourceMisses: [String: FontSourceMiss] = [:]
+        var quickCastInstallations: [String: QuickCastFontInstallation] = [:]
+
+        init() {}
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            version = try container.decodeIfPresent(Int.self, forKey: .version) ?? 1
+            updatedAt = try container.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
+            catalog = try container.decodeIfPresent(FontCatalogSnapshot.self, forKey: .catalog)
+            googleAvailability = try container.decodeIfPresent([String: Bool].self, forKey: .googleAvailability) ?? [:]
+            acceptedSubstitutions = try container.decodeIfPresent([String: String].self, forKey: .acceptedSubstitutions) ?? [:]
+            downloadedFamilies = try container.decodeIfPresent([String].self, forKey: .downloadedFamilies) ?? []
+            verifiedFontSources = try container.decodeIfPresent([String: VerifiedFontSource].self, forKey: .verifiedFontSources) ?? [:]
+            fontSourceMisses = try container.decodeIfPresent([String: FontSourceMiss].self, forKey: .fontSourceMisses) ?? [:]
+            quickCastInstallations = try container.decodeIfPresent([String: QuickCastFontInstallation].self, forKey: .quickCastInstallations) ?? [:]
+        }
     }
 
     private static let lock = NSLock()
@@ -158,6 +197,63 @@ public enum FontCache {
         defer { lock.unlock() }
         loadLocked()
         return Set((state?.downloadedFamilies ?? []).map(key))
+    }
+
+    // MARK: - Verified font sources
+
+    public static func verifiedFontSource(for family: String) -> VerifiedFontSource? {
+        lock.lock()
+        defer { lock.unlock() }
+        loadLocked()
+        return state?.verifiedFontSources[key(family)]
+    }
+
+    public static func setVerifiedFontSource(_ source: VerifiedFontSource) {
+        mutate { $0.verifiedFontSources[key(source.family)] = source }
+    }
+
+    public static func clearVerifiedFontSources() {
+        mutate { $0.verifiedFontSources = [:] }
+    }
+
+    public static func fontSourceMiss(for family: String) -> FontSourceMiss? {
+        lock.lock()
+        defer { lock.unlock() }
+        loadLocked()
+        return state?.fontSourceMisses[key(family)]
+    }
+
+    public static func recordFontSourceMiss(family: String, reason: String) {
+        mutate { $0.fontSourceMisses[key(family)] = FontSourceMiss(reason: reason) }
+    }
+
+    public static func clearFontSourceMisses() {
+        mutate { $0.fontSourceMisses = [:] }
+    }
+
+    // MARK: - QuickCast-installed fonts (rollback)
+
+    public static func quickCastInstallations() -> [QuickCastFontInstallation] {
+        lock.lock()
+        defer { lock.unlock() }
+        loadLocked()
+        let values = state?.quickCastInstallations.values.map { $0 } ?? []
+        return values.sorted { $0.family.localizedCaseInsensitiveCompare($1.family) == .orderedAscending }
+    }
+
+    public static func quickCastInstallation(for family: String) -> QuickCastFontInstallation? {
+        lock.lock()
+        defer { lock.unlock() }
+        loadLocked()
+        return state?.quickCastInstallations[key(family)]
+    }
+
+    public static func recordQuickCastInstallation(_ installation: QuickCastFontInstallation) {
+        mutate { $0.quickCastInstallations[key(installation.family)] = installation }
+    }
+
+    public static func removeQuickCastInstallation(family: String) {
+        mutate { $0.quickCastInstallations.removeValue(forKey: key(family)) }
     }
 
     // MARK: - Summary / testing

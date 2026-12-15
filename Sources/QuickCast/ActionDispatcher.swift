@@ -1,4 +1,5 @@
 import AppKit
+import PDFKit
 import QuickCastCore
 
 /// Executes ``ActionKind`` values against a set of files (or with no files, for the
@@ -8,6 +9,17 @@ import QuickCastCore
 final class ActionDispatcher {
     private let keepAwake = KeepAwakeController()
     private let toast = ToastController()
+    private var textResultController: TextResultWindowController?
+
+    private enum FontConfirmation {
+        case cancelled
+        case proceedWithAlternatives
+        case proceedWithoutReplacement
+
+        var policy: FontConversionPolicy {
+            self == .proceedWithoutReplacement ? .noAlternatives : .applyAlternatives
+        }
+    }
 
     /// Dispatches a ring item. If the item is a dynamic "convert to X" action, it runs
     /// the conversion engine; otherwise it falls back to the static action handler.
@@ -29,23 +41,26 @@ final class ActionDispatcher {
         var notes = Set(sourceFormats.flatMap { ConversionEngine.limitations(from: $0, to: target) })
 
         // Font preflight for every layout-preserving document conversion. The user must
-        // explicitly accept missing fonts, review substitutions, or install legally
-        // available fonts from the new warning dialog before conversion starts.
+        // explicitly choose original installation, confirmed alternatives, or continue
+        // without replacement in the missing-font dialog before conversion starts.
         let fontDocuments = zip(files, sourceFormats).compactMap { url, source -> URL? in
             guard FileFormatRegistry.category(source) == .document,
                   FontPreflightPolicy.requiresFontCheck(from: source, to: target) else { return nil }
             return url
         }
-        if !fontDocuments.isEmpty, !(await confirmFonts(for: fontDocuments)) {
-            return
+        var fontConfirmation: FontConfirmation = .proceedWithAlternatives
+        if !fontDocuments.isEmpty {
+            fontConfirmation = await confirmFonts(for: fontDocuments)
+            if fontConfirmation == .cancelled { return }
         }
 
         toast.showProgress("Converting…")
         defer { toast.hideProgress() }
+        let fontPolicy = fontConfirmation.policy
         let outputs = try await runOffloaded {
             try files.map { url in
                 let source = FileTypeDetector.specificFormat(of: url)
-                return try ConversionEngine.convert(url, from: source, to: target)
+                return try ConversionEngine.convert(url, from: source, to: target, fontPolicy: fontPolicy)
             }
         }
         revealAndToast(outputs, message: "Converted to \(target.displayName)")
@@ -58,7 +73,7 @@ final class ActionDispatcher {
         }
     }
 
-    private func confirmFonts(for documents: [URL]) async -> Bool {
+    private func confirmFonts(for documents: [URL]) async -> FontConfirmation {
         let report = (try? await runOffloaded { FontManager.preflightFonts(for: documents) }) ?? FontPreflightReport()
         if !report.hasMissing {
             if !report.acceptedIssues.isEmpty {
@@ -66,26 +81,32 @@ final class ActionDispatcher {
                     "\(issue.name) → \(issue.proposedSubstitute ?? "system fallback")"
                 }.joined(separator: ", ")
                 let more = report.acceptedIssues.count > 3 ? " (+" + "\(report.acceptedIssues.count - 3)" + " more)" : ""
-                toast.show("Using previously approved font substitutions: \(names)\(more)")
+                toast.show("Using previously approved font alternatives: \(names)\(more)")
             }
-            return true
+            return .proceedWithAlternatives
         }
         var finalReport: FontPreflightReport?
         let decision = await FontWarningPresenter.present(
             report: report,
             install: { current in
-                try await self.runOffloaded { FontManager.installAvailableFonts(for: current) }
+                try await self.runOffloaded { FontManager.installOriginalFonts(for: current) }
             },
             recheck: {
                 try await self.runOffloaded { FontManager.preflightFonts(for: documents) }
             },
             onDecisionReport: { finalReport = $0 }
         )
-        if decision == .proceed {
+        switch decision {
+        case .installedAndProceed:
+            return .proceedWithAlternatives
+        case .useAlternatives:
             FontManager.recordAcceptedSubstitutions(in: finalReport ?? report)
-            return true
+            return .proceedWithAlternatives
+        case .continueWithoutReplacement:
+            return .proceedWithoutReplacement
+        case .cancelled:
+            return .cancelled
         }
-        return false
     }
 
     func perform(_ action: ActionKind, files: [URL]) async {
@@ -94,12 +115,10 @@ final class ActionDispatcher {
             // MARK: Custom file utilities (Finder built-ins are intentionally omitted)
             case .convert: break // handled by perform(item:)
             case .extractText: try await extractAllText(files)
-            case .fileOrganize: try await organizeFiles(files)
             case .fileShelf:
                 FileShelf.shared.add(files)
                 FileShelf.shared.toggleWindow()
                 toast.show("Added \(files.count) item\(files.count == 1 ? "" : "s") to Shelf")
-            case .undoFile: try await undoFileOperation()
             case .documentToPDF: try await convert(files: files, to: .pdf)
             case .documentToTXT: try await convert(files: files, to: .txt)
 
@@ -122,11 +141,8 @@ final class ActionDispatcher {
             case .annotateImage: try await annotateImage(files)
 
             // MARK: PDF
-            case .pdfMerge: try await processFiles(files, message: "Merged") { try [PDFProcessingService.merge($0)] }
-            case .pdfSplit: try await processFiles(files, message: "Split") { try PDFProcessingService.splitEveryPage($0.first ?? $0[0]) }
             case .pdfReorder: try await reorderPDF(files)
             case .pdfDeletePages: try await deletePDFPages(files)
-            case .pdfRotate: try await rotatePDF(files)
             case .pdfCompress: try await processFiles(files, message: "Compressed") { try [PDFProcessingService.compress($0.first ?? $0[0])] }
             case .pdfPageNumbers: try await processFiles(files, message: "Numbered") { try [PDFProcessingService.addPageNumbers($0.first ?? $0[0])] }
             case .pdfSign: try await signPDF(files)
@@ -142,8 +158,6 @@ final class ActionDispatcher {
             case .videoConvertMOV: try await processVideos(files, message: "Converted") { try VideoProcessingService.convert($0, to: .mov) }
             case .videoCompress: try await processVideos(files, message: "Compressed") { try VideoProcessingService.compress($0) }
             case .videoTrim: try await trimVideo(files)
-            case .videoSplit: try await splitVideo(files)
-            case .videoMerge: try await processFiles(files, message: "Merged") { try [VideoProcessingService.merge($0)] }
             case .videoSpeed: try await speedVideo(files)
             case .videoExtractAudio: try await processVideos(files, message: "Audio extracted") { try VideoProcessingService.extractAudio($0) }
             case .videoRemoveAudio: try await processVideos(files, message: "Audio removed") { try VideoProcessingService.removeAudio($0) }
@@ -155,8 +169,6 @@ final class ActionDispatcher {
             case .audioConvertWAV: try await processAudio(files, message: "Converted") { try AudioProcessingService.convert($0, to: .wav) }
             case .audioConvertAIFF: try await processAudio(files, message: "Converted") { try AudioProcessingService.convert($0, to: .aiff) }
             case .audioTrim: try await trimAudio(files)
-            case .audioSplit: try await splitAudio(files)
-            case .audioMerge: try await processFiles(files, message: "Merged") { try [AudioProcessingService.merge($0)] }
             case .audioSpeed: try await speedAudio(files)
             case .audioExtract: try await processAudio(files, message: "Audio extracted") { try AudioProcessingService.extractFromVideo($0) }
 
@@ -218,41 +230,96 @@ final class ActionDispatcher {
 
     private func extractAllText(_ files: [URL]) async throws {
         guard !files.isEmpty else { return }
+        struct ExtractionEntry {
+            let file: URL
+            let result: TextExtractionResult
+            let output: URL?
+            let saveError: String?
+        }
+        var entries: [ExtractionEntry] = []
+        var failures: [String] = []
         toast.showProgress("Extracting text…")
         defer { toast.hideProgress() }
-        let result = try await runOffloaded { TextExtractionService.extractBatch(files) }
-        if !result.outputs.isEmpty {
-            revealAndToast(result.outputs, message: "Text extracted")
+        for (index, file) in files.enumerated() {
+            toast.showProgress(files.count > 1 ? "Extracting text (\(index + 1)/\(files.count))…" : "Extracting text…")
+            do {
+                let result = try await runOffloaded { try TextExtractionService.extract(from: file) }
+                do {
+                    let output = try await runOffloaded { try TextExtractionService.saveExtractedText(result.text, for: file) }
+                    entries.append(ExtractionEntry(file: file, result: result, output: output, saveError: nil))
+                } catch {
+                    // Keep the text available in the result window even when the source
+                    // folder is read-only; the user can still use Save TXT… elsewhere.
+                    entries.append(ExtractionEntry(file: file, result: result, output: nil,
+                                                   saveError: error.localizedDescription))
+                    failures.append("\(file.lastPathComponent): Text was extracted, but the .txt copy could not be written: \(error.localizedDescription)")
+                }
+            } catch {
+                failures.append("\(file.lastPathComponent): \(error.localizedDescription)")
+            }
         }
-        if !result.failures.isEmpty {
-            Prompts.showMessage("Some files could not be extracted", text: result.failures.joined(separator: "\n"))
-        } else if result.outputs.isEmpty {
-            toast.show("No text was extracted")
-        }
-    }
-
-    private func organizeFiles(_ files: [URL]) async throws {
-        guard let dir = Prompts.chooseDirectory() else { return }
-        let plan = FileOperationsService.planOrganize(files, into: dir, by: .type)
-        let preview = plan.map { "\($0.key.lastPathComponent) → \($0.value.deletingLastPathComponent().lastPathComponent)/" }.joined(separator: "\n")
-        guard Prompts.confirm("Organize Files", question: "This will move \(files.count) files into type folders:\n\n\(preview)") else { return }
-        let outputs = try await runOffloaded { try FileOperationsService.organize(files, into: dir, by: .type) }
-        for (source, destination) in zip(files, outputs) {
-            FileUndoManager.shared.push(source: source, destination: destination)
-        }
-        revealAndToast(outputs, message: "Organized")
-    }
-
-    private func undoFileOperation() async throws {
-        guard let record = FileUndoManager.shared.pop() else {
-            toast.show("Nothing to undo")
+        guard !entries.isEmpty else {
+            if failures.isEmpty {
+                toast.show("No text was extracted")
+            } else {
+                Prompts.showMessage("Text extraction failed", text: failures.joined(separator: "\n"))
+            }
             return
         }
-        let outputs = try await runOffloaded {
-            try FileManager.default.moveItem(at: record.destination, to: record.source)
-            return [record.source]
+        let displayText: String
+        if entries.count == 1, let entry = entries.first {
+            displayText = entry.result.text
+        } else {
+            displayText = entries.map { entry in
+                let header = "===== \(entry.file.lastPathComponent) · \(entry.result.engine) =====\n"
+                return header + entry.result.text
+            }.joined(separator: "\n\n")
         }
-        revealAndToast(outputs, message: "Undone")
+        var detailLines: [String] = []
+        if entries.count == 1, let entry = entries.first {
+            let format = FileTypeDetector.specificFormat(of: entry.file)
+            detailLines.append("Source: \(entry.file.lastPathComponent) · \(format.displayName) · Engine: \(entry.result.engine)")
+            detailLines.append(contentsOf: entry.result.warnings.map { "Warning: \($0)" })
+            if let output = entry.output {
+                detailLines.append("Saved TXT: \(output.path)")
+            } else {
+                detailLines.append("TXT was not auto-saved: \(entry.saveError ?? "unknown write error"). Use Save TXT… to choose a location.")
+            }
+        } else {
+            let savedCount = entries.compactMap(\.output).count
+            detailLines.append("\(entries.count) files extracted · \(savedCount) .txt files written · \(failures.count) issues")
+            let engines = Set(entries.map(\.result.engine)).sorted()
+            detailLines.append("Engines: \(engines.joined(separator: ", "))")
+            detailLines.append(contentsOf: entries.flatMap { entry in entry.result.warnings.map { "Warning: \($0)" } })
+            if savedCount > 0 { detailLines.append("Saved TXT files: \(savedCount) (use Reveal in Finder)") }
+        }
+        detailLines.append(contentsOf: failures.map { "Failed: \($0)" })
+        let title = entries.count == 1
+            ? "Extracted Text — \(entries[0].file.lastPathComponent)"
+            : "Extracted Text — \(entries.count) files"
+        let defaultName = entries.count == 1
+            ? entries[0].file.deletingPathExtension().lastPathComponent + ".txt"
+            : "extracted-text.txt"
+        showTextResult(title: title, details: detailLines.joined(separator: "\n"),
+                       text: displayText, outputs: entries.compactMap(\.output),
+                       defaultFileName: defaultName,
+                       sourceDirectory: files[0].deletingLastPathComponent())
+        if !failures.isEmpty {
+            Prompts.showMessage("Some files need attention", text: failures.joined(separator: "\n"))
+        }
+    }
+
+    private func showTextResult(title: String, details: String, text: String, outputs: [URL],
+                                defaultFileName: String, sourceDirectory: URL) {
+        textResultController?.window?.close()
+        let controller = TextResultWindowController(title: title, details: details, text: text,
+                                                    outputs: outputs, defaultFileName: defaultFileName,
+                                                    sourceDirectory: sourceDirectory)
+        controller.onClose = { [weak self, weak controller] in
+            if self?.textResultController === controller { self?.textResultController = nil }
+        }
+        textResultController = controller
+        controller.show()
     }
 
     // MARK: - Image actions
@@ -373,20 +440,23 @@ final class ActionDispatcher {
         revealAndToast(outputs, message: "Pages deleted")
     }
 
-    private func rotatePDF(_ files: [URL]) async throws {
-        guard let file = files.first else { return }
-        let angle = Int(Prompts.askNumber("Rotate", question: "Angle (90, 180, -90):", defaultValue: 90) ?? 90)
-        let outputs = try await runOffloaded { try [PDFProcessingService.rotate(file, angleDegrees: angle)] }
-        revealAndToast(outputs, message: "Rotated")
-    }
-
     private func signPDF(_ files: [URL]) async throws {
         guard let file = files.first else { return }
-        guard let signature = Prompts.chooseFile() else { return }
-        // Place the signature in the bottom-right of the first page.
-        let rect = CGRect(x: 0.6, y: 0.82, width: 0.3, height: 0.1)
-        let outputs = try await runOffloaded { try [PDFProcessingService.sign(file, signatureImage: signature, pageIndex: 0, rect: rect)] }
-        revealAndToast(outputs, message: "Signed")
+        guard let document = PDFDocument(url: file) else {
+            Prompts.showMessage("Cannot sign PDF", text: "Could not read \(file.lastPathComponent).")
+            return
+        }
+        guard !document.isLocked else {
+            Prompts.showMessage("Cannot sign PDF", text: "This PDF is password-protected. Unlock it before signing.")
+            return
+        }
+        guard document.pageCount > 0 else {
+            Prompts.showMessage("Cannot sign PDF", text: "This PDF has no pages to sign.")
+            return
+        }
+        guard let output = await SignatureFlowPresenter.present(pdfURL: file) else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([output])
+        toast.show("Signed — saved \(output.lastPathComponent)")
     }
 
     private func fillPDFForm(_ files: [URL]) async throws {
@@ -410,13 +480,25 @@ final class ActionDispatcher {
 
     private func pdfText(_ files: [URL], ocr: Bool) async {
         guard let file = files.first else { return }
+        toast.showProgress(ocr ? "Running OCR…" : "Extracting text…")
+        defer { toast.hideProgress() }
         do {
             let text = try await runOffloaded {
                 try ocr ? PDFProcessingService.ocr(file) : PDFProcessingService.extractText(file)
             }
-            Prompts.showMessage(ocr ? "OCR Result" : "Extracted Text", text: text.isEmpty ? "No text found." : text)
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                Prompts.showMessage(ocr ? "No text found" : "No embedded text found",
+                                    text: ocr ? "Vision OCR did not find readable text in \(file.lastPathComponent)."
+                                              : "This PDF has no embedded text layer. Try OCR to extract text from scanned pages.")
+                return
+            }
+            let title = (ocr ? "OCR Result — " : "Extracted Text — ") + file.lastPathComponent
+            let details = "Source: \(file.lastPathComponent) · Engine: \(ocr ? "PDFKit + Vision OCR" : "PDFKit")"
+            showTextResult(title: title, details: details, text: text, outputs: [],
+                           defaultFileName: file.deletingPathExtension().lastPathComponent + ".txt",
+                           sourceDirectory: file.deletingLastPathComponent())
         } catch {
-            toast.show("Error: \(error.localizedDescription)")
+            Prompts.showMessage("PDF text extraction failed", text: error.localizedDescription)
         }
     }
 
@@ -428,13 +510,6 @@ final class ActionDispatcher {
         guard let end = Prompts.askNumber("Trim", question: "End (seconds):", defaultValue: 10) else { return }
         let outputs = try await runOffloaded { try [VideoProcessingService.trim(file, start: start, end: end)] }
         revealAndToast(outputs, message: "Trimmed")
-    }
-
-    private func splitVideo(_ files: [URL]) async throws {
-        guard let file = files.first else { return }
-        let parts = Int(Prompts.askNumber("Split", question: "Number of parts:", defaultValue: 2) ?? 2)
-        let outputs = try await runOffloaded { try VideoProcessingService.split(file, parts: max(2, parts)) }
-        revealAndToast(outputs, message: "Split")
     }
 
     private func speedVideo(_ files: [URL]) async throws {
@@ -465,13 +540,6 @@ final class ActionDispatcher {
         guard let end = Prompts.askNumber("Trim", question: "End (seconds):", defaultValue: 10) else { return }
         let outputs = try await runOffloaded { try [AudioProcessingService.trim(file, start: start, end: end)] }
         revealAndToast(outputs, message: "Trimmed")
-    }
-
-    private func splitAudio(_ files: [URL]) async throws {
-        guard let file = files.first else { return }
-        let parts = Int(Prompts.askNumber("Split", question: "Number of parts:", defaultValue: 2) ?? 2)
-        let outputs = try await runOffloaded { try AudioProcessingService.split(file, parts: max(2, parts)) }
-        revealAndToast(outputs, message: "Split")
     }
 
     private func speedAudio(_ files: [URL]) async throws {

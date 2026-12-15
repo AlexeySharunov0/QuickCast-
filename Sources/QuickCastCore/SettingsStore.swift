@@ -118,7 +118,8 @@ public final class SettingsStore: ObservableObject {
                 enabled.insert(ActionKind.extractText.rawValue)
                 defaults.set(true, forKey: Keys.extractTextMigrated)
             }
-            enabledActions = enabled
+            let valid = Set(ActionKind.allCases.map(\.rawValue))
+            enabledActions = enabled.intersection(valid)
         } else {
             enabledActions = ActionCatalog.defaultEnabled
         }

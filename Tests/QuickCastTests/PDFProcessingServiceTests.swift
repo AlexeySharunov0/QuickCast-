@@ -45,20 +45,6 @@ final class PDFProcessingServiceTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: pdf.path))
     }
 
-    func testMerge() throws {
-        let a = try makePDF("a", pages: 2)
-        let b = try makePDF("b", pages: 2)
-        let merged = try PDFProcessingService.merge([a, b])
-        XCTAssertEqual(PDFProcessingService.pageCount(merged), 4)
-    }
-
-    func testSplitEveryPage() throws {
-        let pdf = try makePDF("s", pages: 3)
-        let parts = try PDFProcessingService.splitEveryPage(pdf)
-        XCTAssertEqual(parts.count, 3)
-        for part in parts { XCTAssertEqual(PDFProcessingService.pageCount(part), 1) }
-    }
-
     func testDeletePages() throws {
         let pdf = try makePDF("d", pages: 3)
         let trimmed = try PDFProcessingService.deletePages(pdf, indices: [1])
@@ -69,12 +55,6 @@ final class PDFProcessingServiceTests: XCTestCase {
         let pdf = try makePDF("r", pages: 3)
         let reordered = try PDFProcessingService.reorder(pdf, order: [2, 0, 1])
         XCTAssertEqual(PDFProcessingService.pageCount(reordered), 3)
-    }
-
-    func testRotate() throws {
-        let pdf = try makePDF("rot", pages: 2)
-        let rotated = try PDFProcessingService.rotate(pdf, angleDegrees: 90)
-        XCTAssertEqual(PDFProcessingService.pageCount(rotated), 2)
     }
 
     func testToImages() throws {

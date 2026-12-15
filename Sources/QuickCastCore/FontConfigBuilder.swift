@@ -45,11 +45,12 @@ enum FontConfigBuilder {
     /// Writes a fontconfig file. `extraAliases` are per-conversion mappings computed by
     /// `FontManager.conversionAliases(for:)`; they override the static table for their
     /// source families so LibreOffice uses exactly the substitute shown in the dialog.
-    static func writeConfig(extraAliases: [String: [String]] = [:], extraFontDirectories: [URL] = []) throws -> URL {
+    static func writeConfig(extraAliases: [String: [String]] = [:], extraFontDirectories: [URL] = [],
+                            includeBuiltInAliases: Bool = true, includeGenericFallback: Bool = true) throws -> URL {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("QuickCastFontConfig", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let file = directory.appendingPathComponent("fonts-\(configHash(for: extraAliases, directories: extraFontDirectories)).conf")
+        let file = directory.appendingPathComponent("fonts-\(configHash(for: extraAliases, directories: extraFontDirectories, includeBuiltInAliases: includeBuiltInAliases, includeGenericFallback: includeGenericFallback)).conf")
 
         let systemConfigs = [
             "/opt/homebrew/etc/fonts/fonts.conf",
@@ -85,7 +86,7 @@ enum FontConfigBuilder {
         let directories = directoryPaths.map { "<dir>\(escape($0))</dir>" }.joined(separator: "\n")
 
         let overridden = Set(extraAliases.keys.map { $0.lowercased() })
-        let staticAliases = aliases.filter { !overridden.contains($0.source.lowercased()) }.map { alias in
+        let staticAliases = (includeBuiltInAliases ? aliases.filter { !overridden.contains($0.source.lowercased()) } : []).map { alias in
             let accepted = alias.targets.map { "<family>\(escape($0))</family>" }.joined()
             return "<alias binding=\"same\"><family>\(escape(alias.source))</family><accept>\(accepted)</accept></alias>"
         }
@@ -97,11 +98,11 @@ enum FontConfigBuilder {
             }
         let aliasXML = (dynamicAliases + staticAliases).joined(separator: "\n")
 
-        let genericFallback = """
+        let genericFallback: String = includeGenericFallback ? """
         <match target="pattern">
           <edit name="family" mode="append" binding="weak"><string>Liberation Sans</string></edit>
         </match>
-        """
+        """ : ""
 
         let xml = """
         <?xml version="1.0"?>
@@ -117,12 +118,14 @@ enum FontConfigBuilder {
         return file
     }
 
-    private static func configHash(for extraAliases: [String: [String]], directories: [URL]) -> String {
+    private static func configHash(for extraAliases: [String: [String]], directories: [URL],
+                                   includeBuiltInAliases: Bool, includeGenericFallback: Bool) -> String {
         var description = extraAliases
             .sorted { $0.key < $1.key }
             .map { "\($0.key)=\($0.value.joined(separator: ","))" }
             .joined(separator: ";")
         description += "|" + directories.map { $0.standardizedFileURL.path }.sorted().joined(separator: ";")
+        description += "|aliases=\(includeBuiltInAliases)|fallback=\(includeGenericFallback)"
         var hash: UInt64 = 0xcbf29ce484222325
         for byte in description.utf8 {
             hash ^= UInt64(byte)

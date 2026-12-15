@@ -68,42 +68,6 @@ public enum VideoProcessingService {
         return try AVSupport.export(asset, outputURL: output, preset: AVAssetExportPresetPassthrough, fileType: .mp4, timeRange: range)
     }
 
-    public static func split(_ url: URL, parts: Int) throws -> [URL] {
-        let asset = AVURLAsset(url: url)
-        let duration = CMTimeGetSeconds(asset.duration)
-        guard duration > 0, parts > 1 else { throw ProcessingError.failed("Cannot split this video") }
-        let step = duration / Double(parts)
-        var outputs: [URL] = []
-        for index in 0..<parts {
-            let start = Double(index) * step
-            let end = index == parts - 1 ? duration : Double(index + 1) * step
-            outputs.append(try trim(url, start: start, end: end))
-        }
-        return outputs
-    }
-
-    public static func merge(_ urls: [URL]) throws -> URL {
-        guard urls.count >= 2 else { throw ProcessingError.failed("Merge needs at least two clips") }
-        let composition = AVMutableComposition()
-        var cursor = CMTime.zero
-        for url in urls {
-            let asset = AVURLAsset(url: url)
-            guard let videoTrack = asset.tracks(withMediaType: .video).first else {
-                throw ProcessingError.failed("No video track in \(url.lastPathComponent)")
-            }
-            let range = CMTimeRange(start: .zero, duration: asset.duration)
-            let compVideo = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)!
-            try compVideo.insertTimeRange(range, of: videoTrack, at: cursor)
-            if let audioTrack = asset.tracks(withMediaType: .audio).first {
-                let compAudio = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)!
-                try compAudio.insertTimeRange(range, of: audioTrack, at: cursor)
-            }
-            cursor = CMTimeAdd(cursor, asset.duration)
-        }
-        let output = AVSupport.unique(urls[0], ext: "mp4", suffix: "merged")
-        return try AVSupport.export(composition, outputURL: output, preset: AVAssetExportPresetPassthrough, fileType: .mp4)
-    }
-
     public static func changeSpeed(_ url: URL, multiplier: Double) throws -> URL {
         guard multiplier > 0 else { throw ProcessingError.failed("Invalid speed") }
         let asset = AVURLAsset(url: url)

@@ -30,5 +30,7 @@
     <true/>
     <key>NSHumanReadableCopyright</key>
     <string>© 2026 Alexey Sharunov</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>QuickCast uses Pages, Numbers or Keynote to export iWork documents locally when you choose Extract Text. Documents are never uploaded.</string>
 </dict>
 </plist>

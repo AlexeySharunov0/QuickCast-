@@ -4,12 +4,11 @@ import Foundation
 public struct FontIssue: Sendable, Identifiable {
     /// Exact font family name used by the document.
     public let name: String
-    /// Family that can be installed (the original when it is open-source, otherwise a
-    /// legally redistributable substitute). `nil` when nothing can be installed.
+    /// Family that can be installed (the original when a verified redistributable
+    /// source exists). `nil` when no legal original installation is possible.
     public let installCandidate: String?
     public let candidateIsSubstitute: Bool
-    /// Concrete, locally available family used if the user continues with the available
-    /// fonts. The conversion engine uses this exact family via fontconfig.
+    /// Concrete, locally available family used if the user confirms alternatives.
     public let proposedSubstitute: String?
     public let substituteAvailable: Bool
     public let originalIsOpenSource: Bool
@@ -17,13 +16,32 @@ public struct FontIssue: Sendable, Identifiable {
     public let suggestedAlternative: String?
     /// Why the matcher chose `proposedSubstitute` (category, script coverage, style, metrics).
     public let substitutionRationale: String?
+    /// Style slots used by the document but not available locally.
+    public let missingStyles: [FontStyleUsage]
+    /// Style slots already provided by the installed/local font (partial installation).
+    public let installedStyles: [FontStyleUsage]
+    public let installationStatus: FontInstallationStatus
+    public let availabilityStatus: FontAvailabilityStatus
+    public let sourceName: String?
+    public let sourceURL: URL?
+    public let licenseName: String?
+    public let licenseURL: URL?
 
     public var id: String { name }
     public var isInstallable: Bool { installCandidate != nil }
 
+    public var missingStylesText: String {
+        missingStyles.isEmpty ? "—" : missingStyles.map(\.displayName).joined(separator: ", ")
+    }
+
     public init(name: String, installCandidate: String?, candidateIsSubstitute: Bool,
                 proposedSubstitute: String?, substituteAvailable: Bool, originalIsOpenSource: Bool,
-                reason: String, suggestedAlternative: String?, substitutionRationale: String? = nil) {
+                reason: String, suggestedAlternative: String?, substitutionRationale: String? = nil,
+                missingStyles: [FontStyleUsage] = [], installedStyles: [FontStyleUsage] = [],
+                installationStatus: FontInstallationStatus = .notInstalled,
+                availabilityStatus: FontAvailabilityStatus = .unavailable,
+                sourceName: String? = nil, sourceURL: URL? = nil,
+                licenseName: String? = nil, licenseURL: URL? = nil) {
         self.name = name
         self.installCandidate = installCandidate
         self.candidateIsSubstitute = candidateIsSubstitute
@@ -33,6 +51,14 @@ public struct FontIssue: Sendable, Identifiable {
         self.reason = reason
         self.suggestedAlternative = suggestedAlternative
         self.substitutionRationale = substitutionRationale
+        self.missingStyles = missingStyles
+        self.installedStyles = installedStyles
+        self.installationStatus = installationStatus
+        self.availabilityStatus = availabilityStatus
+        self.sourceName = sourceName
+        self.sourceURL = sourceURL
+        self.licenseName = licenseName
+        self.licenseURL = licenseURL
     }
 }
 
@@ -46,10 +72,9 @@ public struct FontPreflightReport: Sendable {
     public let embedded: [String]
     /// Embedded fonts whose OS/2 permissions do not permit rendering them for conversion.
     public let embeddedRestricted: [String]
-    /// Unresolved missing fonts that require a user decision.
+    /// Unresolved missing fonts/styles that require a user decision.
     public let issues: [FontIssue]
-    /// Missing fonts whose substitution was explicitly approved earlier and is remembered
-    /// in the persistent cache. These do not block conversion.
+    /// Missing fonts whose alternative was explicitly approved earlier and remembered.
     public let acceptedIssues: [FontIssue]
 
     public init(documentNames: [String] = [], referenced: [String] = [], installed: [String] = [],
@@ -71,7 +96,7 @@ public struct FontPreflightReport: Sendable {
         Array(Set(installableIssues.compactMap { $0.installCandidate })).sorted()
     }
     public var missingNames: [String] { issues.map(\.name) }
-    /// True when the dialog must be shown. Previously accepted substitutions do not block.
+    /// True when the dialog must be shown. Previously accepted alternatives do not block.
     public var hasMissing: Bool { !issues.isEmpty }
 }
 
@@ -112,9 +137,9 @@ public enum FontPreflightPolicy {
 
 public extension FontManager {
 
-    /// Inspects documents and reports missing fonts, embedded fonts, suggested
-    /// replacements, install availability and earlier accepted decisions. Does not
-    /// install anything or change the source documents.
+    /// Inspects documents and reports missing fonts/styles, embedded fonts, verified
+    /// original-font sources, suggested alternatives and earlier accepted decisions.
+    /// Does not install anything or change the source documents.
     static func preflightFonts(for url: URL) -> FontPreflightReport {
         preflightFonts(for: [url])
     }
@@ -125,18 +150,28 @@ public extension FontManager {
 
         var documentNames: [String] = []
         var referenced = Set<String>()
-        var embeddedNames = Set<String>()
+        var displayByKey: [String: String] = [:]
+        var requiredStylesByKey: [String: Set<FontStyleUsage>] = [:]
+        var embeddedUsableKeys = Set<String>()
+        var embeddedUsableNames = Set<String>()
         var restrictedNames = Set<String>()
         var restrictedReasonsByKey: [String: String] = [:]
 
         for url in documents {
             documentNames.append(url.lastPathComponent)
-            referenced.formUnion(FontAudit.referencedFonts(in: url))
+            let audit = FontAudit.audit(in: url)
+            referenced.formUnion(audit.referenced)
+            for (family, styles) in audit.usages {
+                let key = normalize(family)
+                if displayByKey[key] == nil { displayByKey[key] = family }
+                requiredStylesByKey[key, default: []].formUnion(styles)
+            }
             // Embedded fonts that are legally usable are extracted into the
             // document-scoped cache directory and used for rendering. They are never
             // installed system-wide here.
             let embedded = embeddedFontInfo(for: url)
-            embeddedNames.formUnion(embedded.usableNames)
+            embeddedUsableNames.formUnion(embedded.usableNames)
+            for name in embedded.usableNames { embeddedUsableKeys.insert(normalize(name)) }
             restrictedNames.formUnion(embedded.restrictedNames)
             for (name, reason) in embedded.restrictedReasons {
                 restrictedReasonsByKey[normalize(name)] = reason
@@ -144,185 +179,263 @@ public extension FontManager {
         }
 
         let available = conversionAvailableFamilies()
+        let catalog = FontCatalog.snapshot()
+        let localIndex = FontLocalIndex(catalog: catalog, availableFamilies: available)
+        let profile = FontDocumentProfile.analyze(urls: documents)
+
         var installed: [String] = []
-        var missingNames: [String] = []
-        for name in referenced.sorted() where !name.isEmpty {
-            let key = normalize(name)
-            if available.contains(key) {
-                installed.append(name)
+        var work: [FontMissingWork] = []
+
+        for key in requiredStylesByKey.keys.sorted() {
+            let family = displayByKey[key] ?? key
+            let required = requiredStylesByKey[key] ?? [.regular]
+
+            // A usable embedded family satisfies every requested style in this document.
+            if embeddedUsableKeys.contains(key) { continue }
+
+            if let resolution = localIndex.resolve(family) {
+                if resolution.isAlias {
+                    // A PostScript/full name maps to an installed family; do not report it
+                    // missing. Conversion maps the name back through fontconfig aliases.
+                    installed.append(family)
+                    continue
+                }
+                let localStyles = localIndex.availableStyles(for: resolution.family)
+                let availableStyles = localStyles.map { $0.intersection(required) } ?? required
+                let missing = required.subtracting(availableStyles)
+                if missing.isEmpty {
+                    installed.append(family)
+                    continue
+                }
+                work.append(FontMissingWork(
+                    key: key,
+                    family: family,
+                    requiredStyles: required,
+                    missingStyles: missing,
+                    installedStyles: availableStyles,
+                    installationStatus: .partiallyInstalled,
+                    canonicalFamily: resolution.family,
+                    restrictedReason: restrictedReasonsByKey[key]
+                ))
                 continue
             }
-            if embeddedNames.contains(where: { normalize($0) == key }) { continue }
-            missingNames.append(name)
+
+            work.append(FontMissingWork(
+                key: key,
+                family: family,
+                requiredStyles: required,
+                missingStyles: required,
+                installedStyles: [],
+                installationStatus: .notInstalled,
+                canonicalFamily: family,
+                restrictedReason: restrictedReasonsByKey[key]
+            ))
         }
 
-        guard !missingNames.isEmpty else {
+        guard !work.isEmpty else {
             return FontPreflightReport(
                 documentNames: documentNames,
                 referenced: referenced.sorted(),
                 installed: installed.sorted(),
-                embedded: embeddedNames.sorted(),
+                embedded: embeddedUsableNames.sorted(),
                 embeddedRestricted: restrictedNames.sorted(),
                 issues: [],
                 acceptedIssues: []
             )
         }
 
-        let profile = FontDocumentProfile.analyze(urls: documents)
-        let catalog = FontCatalog.snapshot()
         let store = FontIssueStore()
         let semaphore = DispatchSemaphore(value: 4)
-        DispatchQueue.concurrentPerform(iterations: missingNames.count) { index in
-            let name = missingNames[index]
+        DispatchQueue.concurrentPerform(iterations: work.count) { index in
+            let item = work[index]
             semaphore.wait()
-            let result = makeIssue(for: name, available: available, catalog: catalog, profile: profile,
-                                   restrictedReason: restrictedReasonsByKey[normalize(name)])
+            let result = makeIssue(for: item, available: available, catalog: catalog,
+                                   profile: profile, localIndex: localIndex)
             semaphore.signal()
-            store.set(result.issue, accepted: result.accepted, for: name)
+            store.set(result.issue, accepted: result.accepted, for: item.family)
         }
 
         var issues: [FontIssue] = []
         var accepted: [FontIssue] = []
-        for name in missingNames {
-            guard let entry = store.result(for: name) else { continue }
-            if entry.accepted {
-                accepted.append(entry.issue)
-            } else {
-                issues.append(entry.issue)
-            }
+        for item in work {
+            guard let entry = store.result(for: item.family) else { continue }
+            if entry.accepted { accepted.append(entry.issue) } else { issues.append(entry.issue) }
         }
 
         return FontPreflightReport(
             documentNames: documentNames,
             referenced: referenced.sorted(),
             installed: installed.sorted(),
-            embedded: embeddedNames.sorted(),
+            embedded: embeddedUsableNames.sorted(),
             embeddedRestricted: restrictedNames.sorted(),
             issues: issues,
             acceptedIssues: accepted
         )
     }
 
-    /// Installs only the families the report marked as legally installable (original
-    /// open-source families or documented open substitutes). Must be called after the
-    /// user explicitly asks to install; run it off the main thread.
-    static func installAvailableFonts(for report: FontPreflightReport, progress: ((String) -> Void)? = nil) -> FontInstallResult {
+    /// Installs the verified original fonts (never substitutes) for the current report.
+    /// Must only be called after explicit user consent; run it off the main thread.
+    static func installOriginalFonts(for report: FontPreflightReport, progress: ((String) -> Void)? = nil) -> FontInstallResult {
         var result = FontInstallResult()
-        for family in report.installableFamilies {
-            if isAvailable(family) {
-                result.skipped.append(family)
+        for issue in report.installableIssues {
+            guard let candidate = issue.installCandidate, !candidate.isEmpty else { continue }
+            if result.installedFiles[candidate] != nil || result.failed[candidate] != nil || result.skipped.contains(candidate) {
                 continue
             }
-            progress?(family)
+            progress?(candidate)
             do {
-                let files = try installFamily(family)
-                if files.isEmpty && !isAvailable(family) {
-                    result.failed[family] = "Could not install \(family)."
+                let files = try installOriginalFamily(candidate, requiredStyles: Set(issue.missingStyles))
+                if files.isEmpty {
+                    result.skipped.append(candidate)
                 } else {
-                    result.installedFiles[family] = files
+                    result.installedFiles[candidate] = files
                 }
             } catch {
-                result.failed[family] = error.localizedDescription
+                result.failed[candidate] = error.localizedDescription
             }
         }
         if !report.installableFamilies.isEmpty { refreshFontCaches() }
         return result
     }
 
-    /// Whether a family has a legal Google Fonts source (OFL/Apache/UFL). Uses the
-    /// persistent availability cache and an online reachability probe;
-    /// no network request is made when an answer is already cached.
+    /// Backward-compatible name used by older callers/tests; now only installs original
+    /// fonts from verified sources.
+    static func installAvailableFonts(for report: FontPreflightReport, progress: ((String) -> Void)? = nil) -> FontInstallResult {
+        installOriginalFonts(for: report, progress: progress)
+    }
+
+    /// Whether a family has a verified legal source. Explicit legacy availability cache
+    /// values are honored; otherwise the verified source resolver is consulted.
     static func isLegallyObtainable(_ family: String) -> Bool {
-        let key = normalize(family)
-        if knownObtainableFamilies.contains(key) { return true }
-        return GoogleFontsClient.isObtainable(family)
+        if let cached = FontCache.googleAvailability(for: family) { return cached }
+        return FontSourceResolver.resolve(family: family).source != nil
     }
 
-    private static var knownObtainableFamilies: Set<String> {
-        var names = Set<String>()
-        for (key, value) in candidates {
-            if !value.proprietary { names.insert(normalize(key)) }
-            names.insert(normalize(value.family))
-        }
-        return names
-    }
+    private static func makeIssue(for item: FontMissingWork, available: Set<String>,
+                                  catalog: FontCatalogSnapshot, profile: FontDocumentProfile,
+                                  localIndex: FontLocalIndex) -> (issue: FontIssue, accepted: Bool) {
+        let family = item.family
+        let missingStyles = FontStyleUsage.ordered(item.missingStyles)
+        let installedStyles = FontStyleUsage.ordered(item.installedStyles)
 
-    private static func makeIssue(for name: String, available: Set<String>,
-                                  catalog: FontCatalogSnapshot,
-                                  profile: FontDocumentProfile,
-                                  restrictedReason: String? = nil) -> (issue: FontIssue, accepted: Bool) {
-        let local = localSubstitute(for: name, available: available, catalog: catalog, profile: profile)
+        // Strategy: evaluate the locally available alternative first. If the user already
+        // accepted this exact alternative and it still meets the required styles, do not
+        // perform network source discovery just to re-prompt.
+        let styleRequirements = FontStyleRequirements(
+            usesBold: item.missingStyles.contains(where: \.isBold),
+            usesItalic: item.missingStyles.contains(where: \.isItalic)
+        )
+        let issueProfile = FontDocumentProfile(scripts: profile.scripts,
+                                               usesBold: styleRequirements.usesBold,
+                                               usesItalic: styleRequirements.usesItalic)
+        let local = localSubstitute(for: family, available: available, catalog: catalog, profile: issueProfile)
         let substitute = local?.family
         let substituteAvailable = substitute.map { available.contains(normalize($0)) } ?? false
-        let stored = FontCache.acceptedSubstitute(for: name)
-        if let stored, let substitute,
-           normalize(stored) == normalize(substitute),
-           substituteAvailable {
+        let stored = FontCache.acceptedSubstitute(for: family)
+
+        if let stored, let substitute, normalize(stored) == normalize(substitute), substituteAvailable {
+            let cachedSource = FontCache.verifiedFontSource(for: family)
+            let cachedMiss = FontCache.fontSourceMiss(for: family)
+            let status: FontAvailabilityStatus
+            if cachedSource != nil {
+                status = .requiresInternet
+            } else if cachedMiss != nil {
+                status = .unavailable
+            } else {
+                status = .requiresInternetToVerify
+            }
+            var reason = "Previously approved alternative; remembered in the local font cache."
+            if let cachedMiss { reason += " Source check: \(cachedMiss.reason)" }
             return (FontIssue(
-                name: name,
-                installCandidate: nil,
+                name: family,
+                installCandidate: cachedSource.map { $0.family },
                 candidateIsSubstitute: false,
                 proposedSubstitute: substitute,
                 substituteAvailable: true,
-                originalIsOpenSource: false,
-                reason: "Previously approved substitution; remembered in the local font cache.",
+                originalIsOpenSource: cachedSource != nil,
+                reason: reason,
                 suggestedAlternative: substitute,
-                substitutionRationale: local?.rationale
+                substitutionRationale: local?.rationale,
+                missingStyles: missingStyles,
+                installedStyles: installedStyles,
+                installationStatus: item.installationStatus,
+                availabilityStatus: status,
+                sourceName: cachedSource?.sourceName,
+                sourceURL: cachedSource?.sourcePageURL,
+                licenseName: cachedSource?.licenseName,
+                licenseURL: cachedSource?.licenseURL
             ), true)
         }
 
-        let key = normalize(name)
+        let sourceAvailability = FontSourceResolver.resolve(family: family, requiredStyles: item.missingStyles)
+        let source = sourceAvailability.source
+        let sourceProvidesStyles = source?.provides(item.missingStyles) ?? false
         var installCandidate: String?
-        var candidateIsSubstitute = false
-        var originalIsOpenSource = false
-        var reason: String
-
-        if let mapped = candidates[key] {
-            let candidateFamily = mapped.family
-            let candidateAvailable = available.contains(normalize(candidateFamily))
-            if mapped.proprietary {
-                candidateIsSubstitute = true
-                originalIsOpenSource = false
-                reason = "\(name) is a proprietary font and cannot be legally downloaded or redistributed."
-            } else {
-                originalIsOpenSource = true
-                candidateIsSubstitute = normalize(candidateFamily) != key
-                reason = candidateIsSubstitute
-                    ? "\(name) is not installed; \(candidateFamily) is its open-source equivalent."
-                    : "\(name) is not installed but is available as an open-source font."
-            }
-            if !candidateAvailable, isLegallyObtainable(candidateFamily) {
-                installCandidate = candidateFamily
-            }
-        } else {
-            let openOriginal = isLegallyObtainable(name)
-            originalIsOpenSource = openOriginal
-            if openOriginal {
-                installCandidate = name
-                reason = "\(name) is not installed but is available from Google Fonts (open-source)."
-            } else {
-                reason = "\(name) is not installed and no legal download source for the original font was found."
-                if let substitute { reason += " \(substitute) is suggested instead." }
-            }
+        var availability = sourceAvailability.status
+        let canDownloadNow = sourceAvailability.status == .availableInCache
+            || (sourceAvailability.status == .requiresInternet && GoogleFontsClient.isNetworkReachable())
+        if let source, sourceProvidesStyles, canDownloadNow {
+            installCandidate = source.family
+        } else if source != nil && !sourceProvidesStyles {
+            availability = .unavailable
         }
 
-        if let restrictedReason {
-            reason = "The document embeds \(name), but its font embedding permissions (\(restrictedReason)) do not permit using it for this conversion. " + reason
+        var reason: String
+        if item.installationStatus == .partiallyInstalled {
+            reason = "\(family) is installed, but the required style(s) \(FontStyleUsage.ordered(item.missingStyles).map(\.displayName).joined(separator: ", ")) are missing locally."
+        } else {
+            reason = "\(family) is not installed."
+        }
+        if let availabilityReason = sourceAvailability.reason, !availabilityReason.isEmpty {
+            reason += " " + availabilityReason
+        } else if installCandidate != nil {
+            reason += " A verified original-font source is available; installation requires your consent."
+        }
+        if let restricted = item.restrictedReason {
+            reason = "The document embeds \(family), but its font embedding permissions (\(restricted)) do not permit using it for this conversion. " + reason
+        }
+
+        if let source {
+            let cacheNote = sourceAvailability.status == .availableInCache
+                ? "All required font files are cached locally; installation works offline."
+                : "An internet connection is required to download the required font files."
+            if installCandidate != nil {
+                reason += " " + cacheNote
+            }
         }
 
         let issue = FontIssue(
-            name: name,
+            name: family,
             installCandidate: installCandidate,
-            candidateIsSubstitute: candidateIsSubstitute,
+            candidateIsSubstitute: false,
             proposedSubstitute: substitute,
             substituteAvailable: substituteAvailable,
-            originalIsOpenSource: originalIsOpenSource,
+            originalIsOpenSource: source != nil,
             reason: reason,
             suggestedAlternative: substitute,
-            substitutionRationale: local?.rationale
+            substitutionRationale: local?.rationale,
+            missingStyles: missingStyles,
+            installedStyles: installedStyles,
+            installationStatus: item.installationStatus,
+            availabilityStatus: availability,
+            sourceName: source?.sourceName,
+            sourceURL: source?.sourcePageURL,
+            licenseName: source?.licenseName,
+            licenseURL: source?.licenseURL
         )
         return (issue, false)
     }
+}
+
+private struct FontMissingWork: Sendable {
+    let key: String
+    let family: String
+    let requiredStyles: Set<FontStyleUsage>
+    let missingStyles: Set<FontStyleUsage>
+    let installedStyles: Set<FontStyleUsage>
+    let installationStatus: FontInstallationStatus
+    let canonicalFamily: String
+    let restrictedReason: String?
 }
 
 /// Thread-safe storage used while availability checks run concurrently.

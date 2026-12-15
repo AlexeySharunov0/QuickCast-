@@ -31,62 +31,69 @@ QuickCast (SwiftPM package)
   crop, batch, QR, metadata, face blur, redaction, subject-mask background removal,
   shadows, collages, annotations. Encoding formats ImageIO lacks (WebP) fall back to
   FFmpeg.
-- `PDFProcessingService` — PDFKit/Vision: merge, split, reorder, delete, rotate, compress,
-  page numbers, signature annotation, form fill, encryption, PDF↔image, text, OCR.
+- `PDFProcessingService` — PDFKit/Vision: reorder, delete pages, compress, page numbers,
+  form fill, encryption/decryption (qpdf), PDF↔image, text and OCR.
+- `SignatureService` — signature stroke/typed/import rendering (transparent, trimmed),
+  local SignatureStore, placement geometry for rotated pages, corner-handle resize math, and
+  visual stamp-annotation signing to a new PDF copy.
 - `VideoProcessingService` / `AudioProcessingService` / `AVSupport` — AVFoundation fallback:
-  transcode, compress, trim, split, merge, speed, audio/frame/GIF extraction.
+  transcode, compress, trim, speed, audio/frame/GIF extraction.
 - `FFmpegSupport` / `MediaConversionService` — discovery, probing (`ffprobe`), transcoding
   with codec/bitrate/resolution/sample-rate settings, GIF creation, audio extraction and
   image encoding.
 - `TextExtractionService` / `OCRService` — universal extraction: OOXML/ODF parsers (tables,
-  shapes, headers/footers, notes), legacy DOC/XLS/PPT through LibreOffice-converted OOXML,
-  PDFKit + Vision OCR, image OCR, EPUB/MOBI parsers, recursive archive extraction
-  (ZIP/TAR/GZ/BZ2/XZ/ZST/7Z/RAR), and recursive handling of nested archives.
+  shapes, headers/footers, notes, sheet names), legacy DOC/XLS/PPT through
+  LibreOffice-converted OOXML, per-page PDFKit + Vision OCR for scanned/mixed PDFs, image OCR
+  (with ImageIO→FFmpeg fallback for formats such as WebP), EPUB/MOBI parsers, recursive
+  archive extraction, and Pages/Numbers/Keynote via legacy XML or a private local export
+  through the installed Apple app. Markup extraction preserves heading/list markers.
 - `SpeechTranscriptionService` — local whisper.cpp (`whisper-cli`) transcription with a
   GGML model in Application Support, plus OCR of sampled video frames.
-- `FontCatalog` / `FontCache` — discovers local fonts from CoreText-registered system and
-  user fonts, application/Office/LibreOffice font directories, embedded fonts and cached
-  downloads. Persists a JSON catalog (family, style, weight, width, metrics, script/glyph
-  coverage, source, path) plus Google Fonts availability, downloaded-family bookkeeping and
-  accepted substitution decisions under `~/Library/Application Support/QuickCast/Fonts/`.
-  The Settings → Fonts controls refresh the catalog (also clearing cached availability) and
-  reset remembered substitutions.
-- `FontMatcher` / `FontDocumentProfile` — analyzes the document's actual scripts and
-  bold/italic usage, then ranks locally available candidates by category, script coverage,
-  style/weight/width hints, category-typical metrics/character widths, name similarity and
-  common-family priority. It never defaults unknown fonts to Inter; metric-compatible
+- `FontCatalog` / `FontCache` — discovers local fonts from CoreText-registered system,
+  user, application/Office/LibreOffice fonts and cached downloads. Persists a JSON catalog
+  (family, style, weight, width, metrics, scale, full/PostScript names, script/glyph coverage,
+  source, path), verified source metadata/license, source-miss bookkeeping, QuickCast font
+  installation manifests and explicitly accepted alternatives under
+  `~/Library/Application Support/QuickCast/Fonts/`. Embedded fonts are scoped per document
+  under `Fonts/Embedded/<document-hash>/` and excluded from global matching.
+- `FontSources` — verified-source resolver: Google Fonts official metadata/CDN first,
+  Fontsource API/CDN second. Accepts only OFL/Apache/UFL licenses; verifies license metadata
+  before offering installation; caches source metadata and only caches definitive misses
+  (not network failures). Distinguishes local, cached-file, requires-internet and
+  requires-verification states; offline uncached fonts are not declared unavailable.
+- `FontUsage` / `FontUsageAudit` — style-slot audit (Regular/Bold/Italic/Bold Italic) from
+  OOXML runs/styles/theme, ODF properties and legacy converted documents, plus local
+  PostScript/full-name alias resolution so equivalent installed names are not missing.
+- `FontMatcher` / `FontDocumentProfile` — analyzes scripts, style/weight/width and character
+  coverage; ranks locally available candidates by category, script coverage, style/weight/
+  width hints, metrics, name similarity and common-family priority. Metric-compatible
   mappings (Calibri→Carlito, Cambria→Caladea, Arial→Arimo, Times New Roman→Tinos, …) are
-  preferred first. Embedded-only faces are excluded from global matching.
-- `FontManager` / `FontPreflight` / `FontAudit` / `FontConfigBuilder` — detects referenced
-  fonts (including legacy DOC/XLS/PPT via LibreOffice-converted OOXML); extracts only
-  legally usable embedded fonts into a per-source-document directory under the cache
-  (`Fonts/Embedded/<document-hash>/`) and never shares them with other documents. OS/2
-  `fsType` is split into rendering, installation and redistribution permissions:
-  restricted-license and bitmap-only embedded fonts are reported but not used, while
-  preview/print, editable and installable embedding may be used for the source document;
-  only `fsType == 0` is treated as installable/redistributable. Embedded container
-  decoding covers DOCX `.odttf`, PPTX EOT `.fntdata` (uncompressed and XOR), XLSX fonts and
-  ODF `Fonts/`; MicroType Express-compressed EOT is detected but decoding is delegated to
-  LibreOffice's embedded-font importer. Checks legal Google Fonts
-  availability (OFL/Apache/UFL) using the persistent cache and an online probe only when
-  needed, installs with explicit user permission into `~/Library/Fonts`, refreshes
-  fontconfig/CoreText, and writes a per-conversion LibreOffice fontconfig containing the
-  system/local/application fonts, only the current document's embedded-font directory, and
-  dynamic aliases that match the dialog's proposed substitutes.
-- `FontWarningDialog` — the single compact, non-modal missing-font dialog
-  (`NSScrollView` + `NSTextView` content, fixed button bar, screen-clamped frame, Close /
-  red close button / Escape). It shows usable embedded fonts, restricted embedded fonts,
-  previously accepted substitutions, matcher rationale and legal install availability.
-  `FontWarningPresenter` serialises presentations so only one dialog can exist at a time and
-  reports the final report to `ActionDispatcher`, which records accepted substitutions only
-  after the user chooses Continue/Retry. Every layout-preserving document conversion runs
-  the font preflight before invoking `ConversionEngine`.
+  preferred first. Embedded-only faces are excluded. These mappings are **alternatives**,
+  never installed as originals.
+- `FontManager` / `FontPreflight` / `FontConfigBuilder` — detects referenced families and
+  style slots (legacy DOC/XLS/PPT via LibreOffice-converted OOXML); extracts only legally
+  usable embedded fonts for rendering; distinguishes rendering and installation permissions
+  (`fsType == 0` for installation); installs missing original faces only from verified sources
+  into `~/Library/Fonts` when explicitly requested, validates SFNT/family identity, never
+  overwrites existing files, records QuickCast-installed files for rollback, refreshes
+  fontconfig/CoreText and writes a per-conversion fontconfig with dynamic aliases matching
+  the dialog's proposed alternatives. Direct full-family installs remain available for
+  open-source fonts; conversion preflight installs one original face per missing style slot.
+- `FontWarningDialog` — the single compact, non-modal missing-font dialog. It lists missing
+  family/style slots, installation status, availability, official source URL, license, reason
+  and alternatives. Buttons are **Install Original Fonts**, **Use Alternative Fonts**
+  (requires an explicit second confirmation showing each mapping and rationale), **Continue
+  Without Replacement** (explicit warning) and Cancel. Installation runs asynchronously,
+  shows progress/status, rechecks the document and automatically resumes the conversion when
+  everything is resolved; failures keep the dialog open with the explanation. Previously
+  accepted alternatives are displayed but do not block. `FontWarningPresenter` serialises
+  dialogs. `ActionDispatcher` records alternatives only after explicit confirmation and
+  carries a `FontConversionPolicy` so “continue without replacement” converts without
+  applying substitutions.
 - `ConversionEngine` — selects the engine per (source, target) pair and filters advertised
   targets by engine availability.
 - `DocumentConversionService` / `BuiltInTextPDF` — LibreOffice-headless Office conversions,
   textutil routing, and the built-in plain-text CoreText PDF renderer.
-- `FileOperationsService` — organize with a non-destructive preview plan (Finder built-ins
-  are intentionally not exposed).
 - `FileMetadataService` — file info.
 
 ## QuickCast (application shell)
@@ -98,7 +105,14 @@ QuickCast (SwiftPM package)
   hover, keyboard navigation, commit/dismiss.
 - `RadialMenuWindow` / `RadialMenuView` / `SectorShape` / `VisualEffectView` — overlay UI.
 - `ActionDispatcher` — executes every `ActionKind`, offloading work off the main thread
-  with a progress HUD and reveal-on-success.
+  with a progress HUD and reveal-on-success. Extract Text opens `TextResultWindowController`
+  (copy/save/reveal) and Sign Document opens the signature flow.
+- `SignatureFlowModel` / `SignatureFlowView` / `SignatureFlowWindowController` — SwiftUI
+  three-step signing UI, AppKit drawing surface with pressure fallback, checkerboard
+  transparency preview, PDF placement canvas with cursor ghost and corner handles, and
+  presenter window lifecycle.
+- `TextResultWindowController` — non-modal extracted-text window with engine/warnings/saved
+  path details, Copy Text, Save TXT…, Reveal in Finder.
 - `Prompts` / `CropEditor` — modal parameter input and interactive cropping.
 - `ClipboardController`, `FileShelf`, `CleanKeyboardController`, `HotKeyManager`,
   `KeepAwakeController`, `ToastController`, `PermissionManager`,
@@ -112,11 +126,13 @@ QuickCast (SwiftPM package)
 | FFmpeg / ffprobe | Full audio/video codec matrix, WebP encoding, GIF, probing | `brew install ffmpeg` |
 | whisper.cpp + GGML model | Local speech transcription (Extract Text) | `brew install whisper-cpp`; model auto-downloaded |
 | 7-Zip / unar | 7Z/RAR archive extraction | `brew install sevenzip unar` |
-| Google Fonts (network) | Legally redistributable missing-font downloads | explicit user action (OFL/Apache/UFL); availability cached for offline use |
+| Google Fonts / Fontsource (network) | Verified, legally redistributable missing original fonts | explicit user action (OFL/Apache/UFL only); source metadata and downloads cached locally |
+| Pages / Numbers / Keynote | Text extraction from modern iWork `.iwa` files | optional app + macOS Automation permission; private copy is exported locally |
 
 Actions requiring a missing engine are hidden from the rings; their status is shown in
-Settings → Conversion Engine / Transcription. Network access is used only for those
-on-demand font and model downloads; no file ever leaves the machine.
+Settings → Conversion Engine / Transcription. Network access is used only for explicit
+font verification/downloads and the optional speech model; iWork export is local and no file
+ever leaves the machine.
 
 ## How the core interaction works
 
@@ -149,5 +165,8 @@ AVFoundation exports run on a background thread.
 | Launch at login | `SMAppService.mainApp` | signed bundle |
 | Protected folders | macOS Files & Folders prompts | per-folder |
 | Font installation | Explicit user action; `~/Library/Fonts` + fontconfig/CoreText refresh | none |
-| Font/model downloads | `/usr/bin/curl` to Google Fonts / Hugging Face (on demand) | none |
+| Font/model downloads | `/usr/bin/curl` to Google Fonts, Fontsource, Hugging Face (on demand) | none |
 | Font catalog/cache | `~/Library/Application Support/QuickCast/Fonts/` | none |
+| Signature library | `~/Library/Application Support/QuickCast/Signatures/` (0600 files, 0700 dir) | none |
+| Modern iWork Extract Text | Local AppleScript export by Pages/Numbers/Keynote | Automation (optional) |
+| PDF signing | PDFKit stamp annotations written to a new copy | none |

@@ -25,7 +25,7 @@ public enum ActionKind: String, Codable, CaseIterable, Sendable {
     case extractText
 
     // Custom file utilities (Finder built-ins are intentionally omitted)
-    case fileOrganize, fileShelf, undoFile
+    case fileShelf
     case documentToPDF, documentToTXT
 
     // Image
@@ -35,18 +35,18 @@ public enum ActionKind: String, Codable, CaseIterable, Sendable {
     case blurFaces, readQR, makeCollage, imageMetadata, redactImage, annotateImage
 
     // PDF
-    case pdfMerge, pdfSplit, pdfReorder, pdfDeletePages, pdfRotate
+    case pdfReorder, pdfDeletePages
     case pdfCompress, pdfPageNumbers, pdfSign, pdfFillForm, pdfEncrypt
     case pdfToImages, pdfFromImages, pdfExtractText, pdfOCR
 
     // Video
     case videoConvertMP4, videoConvertMOV, videoCompress, videoTrim
-    case videoSplit, videoMerge, videoSpeed, videoExtractAudio
+    case videoSpeed, videoExtractAudio
     case videoRemoveAudio, videoFrames, videoGIF
 
     // Audio
     case audioConvertM4A, audioConvertWAV, audioConvertAIFF
-    case audioTrim, audioSplit, audioMerge, audioSpeed, audioExtract
+    case audioTrim, audioSpeed, audioExtract
 
     // Quick tools (only features macOS does not provide natively)
     case keepAwake, cleanKeyboard, clipboardHistory

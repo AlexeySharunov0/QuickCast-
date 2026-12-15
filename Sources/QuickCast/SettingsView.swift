@@ -9,6 +9,7 @@ struct SettingsView: View {
     @State private var fontCacheSummary = FontCache.summary
     @State private var refreshingFontCatalog = false
     @State private var fontCacheMessage: String?
+    @State private var quickCastFonts: [QuickCastFontInstallation] = []
 
     var body: some View {
         ScrollView {
@@ -90,10 +91,10 @@ struct SettingsView: View {
                 }
 
                 Section("Fonts") {
-                    Text("Before a document conversion, QuickCast checks every font used by the document, extracts embedded fonts when permitted, and shows a compact warning dialog if fonts are missing. You can review the proposed replacements, install legally available open-source fonts (OFL/Apache/UFL) from Google Fonts with your permission, or continue with the available substitutes after accepting the layout warning.")
+                    Text("Before a document conversion, QuickCast detects every font and style used by the document, checks local system/user/application fonts, extracts embedded fonts when their embedding flags permit it, and shows a dialog if fonts or styles are missing. You can install original open-source fonts from verified sources (Google Fonts and Fontsource), use locally available alternatives after explicit confirmation, or continue without replacement.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    Text("Proprietary fonts that cannot be legally downloaded are never installed or bundled; they are reported with their exact name, the reason, and a suggested alternative.")
+                    Text("Only fonts with verified OFL, Apache or UFL distribution terms are offered for installation. Proprietary fonts are never downloaded from unofficial sources and are never installed or bundled without permission.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
 
@@ -117,18 +118,49 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
 
                     HStack {
-                        Text("Remembered substitutions")
+                        Text("Remembered alternatives")
                         Spacer()
                         Text("\(fontCacheSummary.acceptedSubstitutionCount)")
                             .foregroundStyle(.secondary)
                         Button("Reset") {
                             FontManager.resetRememberedSubstitutions()
                             fontCacheSummary = FontCache.summary
-                            fontCacheMessage = "Remembered substitutions cleared."
+                            fontCacheMessage = "Remembered alternatives cleared."
                         }
                         .disabled(fontCacheSummary.acceptedSubstitutionCount == 0)
                     }
-                    Text("Substitutions you explicitly accepted are remembered locally so the same missing fonts do not prompt again. Reset them to review every substitution again.")
+                    Text("Alternatives you explicitly confirmed are remembered locally so the same missing fonts do not prompt again. Continue Without Replacement and font installation are never remembered as an automatic substitution. Reset the list to review every missing font again.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    Divider()
+
+                    HStack(alignment: .firstTextBaseline) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Fonts installed by QuickCast")
+                            Text(quickCastFonts.isEmpty ? "None" : "\(quickCastFonts.count) family\(quickCastFonts.count == 1 ? "" : "ies")")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                    }
+                    if !quickCastFonts.isEmpty {
+                        ForEach(quickCastFonts) { record in
+                            HStack(alignment: .firstTextBaseline) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(record.family)
+                                    Text(quickCastFontDetail(record))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Button("Remove") {
+                                    removeQuickCastFont(record.family)
+                                }
+                            }
+                        }
+                    }
+                    Text("Remove deletes only the font files QuickCast installed into ~/Library/Fonts; system, bundled and user-installed fonts are never touched. Verified downloads remain in QuickCast's local cache so they can be reinstalled offline.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
 
@@ -243,6 +275,7 @@ struct SettingsView: View {
         .frame(width: 470, height: 620)
         .onAppear {
             fontCacheSummary = FontCache.summary
+            quickCastFonts = FontManager.quickCastInstalledFonts()
         }
     }
 
@@ -274,9 +307,31 @@ struct SettingsView: View {
             await MainActor.run {
                 FontManager.invalidateAvailableFamiliesCache()
                 fontCacheSummary = FontCache.summary
+                quickCastFonts = FontManager.quickCastInstalledFonts()
                 refreshingFontCatalog = false
-                fontCacheMessage = "Font catalog refreshed: \(familyCount) families discovered locally."
+                fontCacheMessage = "Font catalog refreshed: \(familyCount) families discovered locally; cached source availability was cleared so it will be re-verified."
             }
+        }
+    }
+
+    private func quickCastFontDetail(_ record: QuickCastFontInstallation) -> String {
+        var parts: [String] = []
+        if let source = record.sourceName, !source.isEmpty { parts.append(source) }
+        if let license = record.licenseName, !license.isEmpty { parts.append(license) }
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        parts.append("installed \(formatter.string(from: record.installedAt))")
+        return parts.joined(separator: " · ")
+    }
+
+    private func removeQuickCastFont(_ family: String) {
+        do {
+            let removed = try FontManager.removeInstalledFont(family: family)
+            quickCastFonts = FontManager.quickCastInstalledFonts()
+            fontCacheSummary = FontCache.summary
+            fontCacheMessage = "Removed \(removed.count) QuickCast-installed file\(removed.count == 1 ? "" : "s") for \(family)."
+        } catch {
+            fontCacheMessage = "Could not remove \(family): \(error.localizedDescription)"
         }
     }
 
