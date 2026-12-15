@@ -46,15 +46,7 @@ public enum ActionCatalog {
         ActionSpec(.airdrop, "AirDrop", symbol: "airplane.circle", scope: .genericFile),
         ActionSpec(.undoFile, "Undo Move", symbol: "arrow.uturn.backward", scope: .genericFile),
 
-        // Document ring
-        ActionSpec(.documentToPDF, "Convert to PDF", symbol: "doc.richtext", scope: .file(.document)),
-        ActionSpec(.documentToTXT, "Convert to TXT", symbol: "doc.plaintext", scope: .file(.document)),
-
         // Image ring
-        ActionSpec(.convertToJPEG, "Convert to JPEG", symbol: "photo", scope: .file(.image)),
-        ActionSpec(.convertToPNG, "Convert to PNG", symbol: "photo.on.rectangle", scope: .file(.image)),
-        ActionSpec(.convertToHEIC, "Convert to HEIC", symbol: "photo.badge.plus", scope: .file(.image)),
-        ActionSpec(.convertToWebP, "Convert to WebP", symbol: "photo.badge.checkmark", scope: .file(.image)),
         ActionSpec(.compressImage, "Compress", symbol: "arrow.down.right.and.arrow.up.left", scope: .file(.image)),
         ActionSpec(.resizeImage, "Resize", symbol: "arrow.up.left.and.arrow.down.right", scope: .file(.image)),
         ActionSpec(.cropImage, "Crop", symbol: "crop", scope: .file(.image)),
@@ -67,7 +59,6 @@ public enum ActionCatalog {
         ActionSpec(.imageMetadata, "Image Info", symbol: "info.circle.fill", scope: .file(.image)),
         ActionSpec(.redactImage, "Redact Area", symbol: "rectangle.dashed", scope: .file(.image)),
         ActionSpec(.annotateImage, "Annotate", symbol: "pencil.tip.crop.circle", scope: .file(.image)),
-        ActionSpec(.pdfFromImages, "Images to PDF", symbol: "doc.richtext", scope: .file(.image)),
 
         // PDF ring
         ActionSpec(.pdfMerge, "Merge PDFs", symbol: "doc.on.doc", scope: .file(.pdf)),
@@ -80,32 +71,23 @@ public enum ActionCatalog {
         ActionSpec(.pdfSign, "Sign PDF", symbol: "signature", scope: .file(.pdf)),
         ActionSpec(.pdfFillForm, "Fill Form", symbol: "checklist", scope: .file(.pdf)),
         ActionSpec(.pdfEncrypt, "Protect with Password", symbol: "lock", scope: .file(.pdf)),
-        ActionSpec(.pdfToImages, "PDF to Images", symbol: "photo.on.rectangle", scope: .file(.pdf)),
         ActionSpec(.pdfExtractText, "Extract Text", symbol: "text.quote", scope: .file(.pdf)),
         ActionSpec(.pdfOCR, "OCR Scanned PDF", symbol: "text.viewfinder", scope: .file(.pdf)),
 
         // Video ring
         ActionSpec(.videoCompress, "Compress", symbol: "arrow.down.right.and.arrow.up.left", scope: .file(.video)),
-        ActionSpec(.videoConvertMP4, "Convert to MP4", symbol: "film", scope: .file(.video)),
-        ActionSpec(.videoConvertMOV, "Convert to MOV", symbol: "film.fill", scope: .file(.video)),
         ActionSpec(.videoTrim, "Trim", symbol: "timeline.selection", scope: .file(.video)),
         ActionSpec(.videoSplit, "Split", symbol: "scissors", scope: .file(.video)),
         ActionSpec(.videoMerge, "Merge Clips", symbol: "doc.on.doc", scope: .file(.video)),
         ActionSpec(.videoSpeed, "Speed", symbol: "speedometer", scope: .file(.video)),
-        ActionSpec(.videoExtractAudio, "Extract Audio", symbol: "music.note", scope: .file(.video)),
         ActionSpec(.videoRemoveAudio, "Remove Audio", symbol: "speaker.slash", scope: .file(.video)),
         ActionSpec(.videoFrames, "Extract Frames", symbol: "square.grid.3x3", scope: .file(.video)),
-        ActionSpec(.videoGIF, "Video to GIF", symbol: "gift", scope: .file(.video)),
 
         // Audio ring
-        ActionSpec(.audioConvertM4A, "Convert to M4A", symbol: "music.note", scope: .file(.audio)),
-        ActionSpec(.audioConvertWAV, "Convert to WAV", symbol: "waveform", scope: .file(.audio)),
-        ActionSpec(.audioConvertAIFF, "Convert to AIFF", symbol: "waveform.path", scope: .file(.audio)),
         ActionSpec(.audioTrim, "Trim", symbol: "timeline.selection", scope: .file(.audio)),
         ActionSpec(.audioSplit, "Split", symbol: "scissors", scope: .file(.audio)),
         ActionSpec(.audioMerge, "Merge Audio", symbol: "doc.on.doc", scope: .file(.audio)),
         ActionSpec(.audioSpeed, "Speed", symbol: "speedometer", scope: .file(.audio)),
-        ActionSpec(.audioExtract, "Extract from Video", symbol: "film.stack", scope: .file(.audio)),
 
         // Quick Tools
         ActionSpec(.keepAwake, "Keep Awake", symbol: "moon.zzz", scope: .quickTools),
@@ -129,17 +111,13 @@ public enum ActionCatalog {
         ActionKind.fileDuplicate.rawValue,
         ActionKind.fileRename.rawValue, ActionKind.fileMove.rawValue, ActionKind.airdrop.rawValue,
         ActionKind.undoFile.rawValue,
-        ActionKind.documentToPDF.rawValue, ActionKind.documentToTXT.rawValue,
-        ActionKind.convertToJPEG.rawValue, ActionKind.convertToPNG.rawValue, ActionKind.convertToHEIC.rawValue,
         ActionKind.compressImage.rawValue, ActionKind.resizeImage.rawValue, ActionKind.cropImage.rawValue,
         ActionKind.removeBackground.rawValue, ActionKind.readQR.rawValue,
         ActionKind.pdfMerge.rawValue, ActionKind.pdfSplit.rawValue, ActionKind.pdfCompress.rawValue,
-        ActionKind.pdfToImages.rawValue, ActionKind.pdfExtractText.rawValue, ActionKind.pdfOCR.rawValue,
+        ActionKind.pdfExtractText.rawValue, ActionKind.pdfOCR.rawValue,
         ActionKind.pdfSign.rawValue, ActionKind.pdfRotate.rawValue,
-        ActionKind.videoCompress.rawValue, ActionKind.videoConvertMP4.rawValue, ActionKind.videoTrim.rawValue,
-        ActionKind.videoSplit.rawValue, ActionKind.videoMerge.rawValue, ActionKind.videoGIF.rawValue,
-        ActionKind.videoExtractAudio.rawValue, ActionKind.videoFrames.rawValue,
-        ActionKind.audioConvertM4A.rawValue, ActionKind.audioConvertWAV.rawValue, ActionKind.audioConvertAIFF.rawValue,
+        ActionKind.videoCompress.rawValue, ActionKind.videoTrim.rawValue,
+        ActionKind.videoSplit.rawValue, ActionKind.videoMerge.rawValue, ActionKind.videoFrames.rawValue,
         ActionKind.audioTrim.rawValue, ActionKind.audioSplit.rawValue, ActionKind.audioMerge.rawValue, ActionKind.audioSpeed.rawValue,
         ActionKind.keepAwake.rawValue, ActionKind.pickColor.rawValue, ActionKind.screenshot.rawValue,
         ActionKind.clipboardHistory.rawValue, ActionKind.emojiPicker.rawValue, ActionKind.mute.rawValue,

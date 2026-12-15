@@ -10,7 +10,7 @@ public enum FileFormat: String, CaseIterable, Sendable {
     case doc, docx, docm, rtf, odt, txt, md, pages, html, xml, csv
     case xls, xlsx, xlsm, ods, ppt, pptx, pptm, odp
     // Audio
-    case mp3, wav, m4a, aac, flac, aiff, ogg, opus, wma
+    case mp3, wav, m4a, aac, flac, aiff, ogg, opus, wma, caf
     // Video
     case mp4, mov, mkv, avi, webm, wmv, m4v, mpeg, mpg, threegp, ts, flv
     // Archives
@@ -18,6 +18,41 @@ public enum FileFormat: String, CaseIterable, Sendable {
     // Developer & data
     case json, yaml, toml, sql, log, ini, source, shell
     case unknown
+
+    /// A human-readable name for conversion targets.
+    public var displayName: String {
+        switch self {
+        case .jpeg: return "JPG"
+        case .png: return "PNG"
+        case .heic: return "HEIC"
+        case .heif: return "HEIF"
+        case .webp: return "WebP"
+        case .gif: return "GIF"
+        case .tiff: return "TIFF"
+        case .bmp: return "BMP"
+        case .pdf: return "PDF"
+        case .txt: return "TXT"
+        case .rtf: return "RTF"
+        case .html: return "HTML"
+        case .doc: return "DOC"
+        case .docx: return "DOCX"
+        case .odt: return "ODT"
+        case .csv: return "CSV"
+        case .xls: return "XLS"
+        case .xlsx: return "XLSX"
+        case .ods: return "ODS"
+        case .ppt: return "PPT"
+        case .pptx: return "PPTX"
+        case .odp: return "ODP"
+        case .m4a: return "M4A"
+        case .wav: return "WAV"
+        case .aiff: return "AIFF"
+        case .caf: return "CAF"
+        case .mp4: return "MP4"
+        case .mov: return "MOV"
+        default: return rawValue.uppercased()
+        }
+    }
 }
 
 /// Centralized registry mapping formats to extensions, categories, and content
@@ -72,6 +107,7 @@ public enum FileFormatRegistry {
         .ogg: ["ogg", "oga"],
         .opus: ["opus"],
         .wma: ["wma"],
+        .caf: ["caf"],
         .mp4: ["mp4"],
         .mov: ["mov", "qt"],
         .mkv: ["mkv"],
@@ -127,7 +163,7 @@ public enum FileFormatRegistry {
              .xls, .xlsx, .xlsm, .ods, .ppt, .pptx, .pptm, .odp,
              .json, .yaml, .toml, .sql, .log, .ini, .source, .shell:
             return .document
-        case .mp3, .wav, .m4a, .aac, .flac, .aiff, .ogg, .opus, .wma:
+        case .mp3, .wav, .m4a, .aac, .flac, .aiff, .ogg, .opus, .wma, .caf:
             return .audio
         case .mp4, .mov, .mkv, .avi, .webm, .wmv, .m4v, .mpeg, .mpg, .threegp, .ts, .flv:
             return .video

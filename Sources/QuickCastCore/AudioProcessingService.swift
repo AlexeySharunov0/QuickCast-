@@ -4,6 +4,16 @@ import AVFoundation
 public enum AudioOutputFormat: String, CaseIterable, Sendable {
     case m4a, wav, aiff, caf
 
+    public init?(fileFormat: FileFormat) {
+        switch fileFormat {
+        case .m4a: self = .m4a
+        case .wav: self = .wav
+        case .aiff: self = .aiff
+        case .caf: self = .caf
+        default: return nil
+        }
+    }
+
     var avFileType: AVFileType {
         switch self {
         case .m4a: return .m4a

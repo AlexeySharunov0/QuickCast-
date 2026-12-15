@@ -18,6 +18,10 @@ public enum RingKind: Sendable {
 /// Every action the application can perform. Each case maps to a real, implemented
 /// handler in `ActionDispatcher`.
 public enum ActionKind: String, Codable, CaseIterable, Sendable {
+    /// Dynamic "convert to a detected target format" action; the target lives on
+    /// ``RingItem/convertTarget``.
+    case convert
+
     // File operations
     case copyPath, revealInFinder, openFile, showInfo
     case fileMove, fileCopy, fileRename, fileDuplicate
@@ -56,12 +60,15 @@ public struct RingItem: Identifiable, Sendable {
     public let title: String
     public let symbol: String
     public let action: ActionKind
+    /// When non-nil, this item is a "Convert to `convertTarget`" action.
+    public let convertTarget: FileFormat?
 
-    public init(id: String? = nil, title: String, symbol: String, action: ActionKind) {
-        self.id = id ?? action.rawValue
+    public init(id: String? = nil, title: String, symbol: String, action: ActionKind, convertTarget: FileFormat? = nil) {
+        self.id = id ?? (convertTarget.map { "convert-\($0.rawValue)" } ?? action.rawValue)
         self.title = title
         self.symbol = symbol
         self.action = action
+        self.convertTarget = convertTarget
     }
 }
 

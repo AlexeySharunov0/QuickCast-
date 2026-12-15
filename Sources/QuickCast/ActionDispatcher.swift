@@ -9,10 +9,38 @@ final class ActionDispatcher {
     private let keepAwake = KeepAwakeController()
     private let toast = ToastController()
 
+    /// Dispatches a ring item. If the item is a dynamic "convert to X" action, it runs
+    /// the conversion engine; otherwise it falls back to the static action handler.
+    func perform(item: RingItem, files: [URL]) async {
+        if let target = item.convertTarget {
+            do {
+                try await convert(files: files, to: target)
+            } catch {
+                toast.show("Error: \(error.localizedDescription)")
+            }
+            return
+        }
+        await perform(item.action, files: files)
+    }
+
+    private func convert(files: [URL], to target: FileFormat) async throws {
+        guard !files.isEmpty else { return }
+        toast.showProgress("Converting…")
+        defer { toast.hideProgress() }
+        let outputs = try await runOffloaded {
+            try files.map { url in
+                let source = FileTypeDetector.specificFormat(of: url)
+                return try ConversionEngine.convert(url, from: source, to: target)
+            }
+        }
+        revealAndToast(outputs, message: "Converted to \(target.displayName)")
+    }
+
     func perform(_ action: ActionKind, files: [URL]) async {
         do {
             switch action {
             // MARK: File operations
+            case .convert: break // handled by perform(item:)
             case .copyPath: copyPaths(files)
             case .revealInFinder: NSWorkspace.shared.activateFileViewerSelecting(files)
             case .openFile: for file in files { NSWorkspace.shared.open(file) }

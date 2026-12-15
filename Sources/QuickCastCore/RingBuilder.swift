@@ -1,0 +1,72 @@
+import Foundation
+
+/// Builds the contextual ring dynamically from the actual formats of the dragged files.
+/// Conversion targets are generated from ``ConversionEngine``; non-conversion actions
+/// come from ``ActionCatalog``.
+public enum RingBuilder {
+
+    /// Static conversion ActionKinds that are now generated dynamically and must never
+    /// appear as static items.
+    static let dynamicConversionKinds: Set<ActionKind> = [
+        .convert, .convertToJPEG, .convertToPNG, .convertToHEIC, .convertToWebP,
+        .videoConvertMP4, .videoConvertMOV, .videoGIF, .videoExtractAudio,
+        .audioConvertM4A, .audioConvertWAV, .audioConvertAIFF, .audioExtract,
+        .pdfToImages, .pdfFromImages, .documentToPDF, .documentToTXT,
+    ]
+
+    /// Builds the ring for the detected file formats.
+    public static func ring(for formats: [FileFormat]) -> RingDefinition {
+        let category = category(for: formats)
+        var items: [RingItem] = []
+
+        // Dynamic conversion targets.
+        for target in conversionTargets(for: formats) {
+            items.append(RingItem(
+                title: "Convert to \(target.displayName)",
+                symbol: "arrow.triangle.2.circlepath",
+                action: .convert,
+                convertTarget: target
+            ))
+        }
+
+        // Static, non-conversion actions for the category.
+        for spec in ActionCatalog.specs(for: category) where !dynamicConversionKinds.contains(spec.kind) {
+            if SettingsStore.shared.isEnabled(spec.kind) {
+                items.append(RingItem(title: spec.title, symbol: spec.symbol, action: spec.kind))
+            }
+        }
+
+        return RingDefinition(kind: .context(category), items: items)
+    }
+
+    static func category(for formats: [FileFormat]) -> FileType {
+        let categories = Set(formats.map { FileFormatRegistry.category($0) })
+        return categories.count == 1 ? (categories.first ?? .other) : .other
+    }
+
+    static func conversionTargets(for formats: [FileFormat]) -> [FileFormat] {
+        guard !formats.isEmpty else { return [] }
+        let categories = Set(formats.map { FileFormatRegistry.category($0) })
+        guard categories.count == 1, let category = categories.first else { return [] }
+
+        switch category {
+        case .image:
+            guard formats.allSatisfy({ FileFormatRegistry.isImageIODecodable($0) }) else { return [] }
+            if formats.count == 1 { return ConversionEngine.targets(from: formats[0]) }
+            return ConversionEngine.imageTargets
+        case .audio:
+            if formats.count == 1 { return ConversionEngine.targets(from: formats[0]) }
+            return ConversionEngine.audioTargets
+        case .video:
+            if formats.count == 1 { return ConversionEngine.targets(from: formats[0]) }
+            return ConversionEngine.videoTargets
+        case .pdf:
+            return ConversionEngine.pdfTargets
+        case .document:
+            guard formats.count == 1 else { return [] }
+            return ConversionEngine.targets(from: formats[0])
+        case .archive, .other:
+            return []
+        }
+    }
+}

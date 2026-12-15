@@ -221,7 +221,7 @@ public enum PDFProcessingService {
 
     // MARK: - Conversion
 
-    public static func toImages(_ url: URL, dpi: CGFloat = 200) throws -> [URL] {
+    public static func toImages(_ url: URL, dpi: CGFloat = 200, format: OutputImageFormat = .png) throws -> [URL] {
         guard let document = PDFDocument(url: url) else {
             throw ProcessingError.failed("Could not read PDF: \(url.lastPathComponent)")
         }
@@ -235,8 +235,8 @@ public enum PDFProcessingService {
             let size = NSSize(width: bounds.width * scale, height: bounds.height * scale)
             let thumbnail = page.thumbnail(of: size, for: .mediaBox)
             guard let cgImage = thumbnail.cgImage(forProposedRect: nil, context: nil, hints: nil) else { continue }
-            let output = uniqueIn(directory, base: "\(base) page \(index + 1)", ext: "png")
-            guard let destination = CGImageDestinationCreateWithURL(output as CFURL, UTType.png.identifier as CFString, 1, nil) else {
+            let output = uniqueIn(directory, base: "\(base) page \(index + 1)", ext: format.fileExtension)
+            guard let destination = CGImageDestinationCreateWithURL(output as CFURL, format.uniformType.identifier as CFString, 1, nil) else {
                 throw ProcessingError.failed("Could not create output image")
             }
             CGImageDestinationAddImage(destination, cgImage, nil)

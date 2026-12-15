@@ -8,6 +8,22 @@ public enum OutputImageFormat: String, CaseIterable, Sendable {
     case jpeg
     case heic
     case webp
+    case tiff
+    case bmp
+    case gif
+
+    public init?(fileFormat: FileFormat) {
+        switch fileFormat {
+        case .png: self = .png
+        case .jpeg: self = .jpeg
+        case .heic: self = .heic
+        case .webp: self = .webp
+        case .tiff: self = .tiff
+        case .bmp: self = .bmp
+        case .gif: self = .gif
+        default: return nil
+        }
+    }
 
     public var uniformType: UTType {
         switch self {
@@ -15,6 +31,9 @@ public enum OutputImageFormat: String, CaseIterable, Sendable {
         case .jpeg: return .jpeg
         case .heic: return .heic
         case .webp: return .webP
+        case .tiff: return .tiff
+        case .bmp: return .bmp
+        case .gif: return .gif
         }
     }
 
@@ -24,6 +43,9 @@ public enum OutputImageFormat: String, CaseIterable, Sendable {
         case .jpeg: return "jpg"
         case .heic: return "heic"
         case .webp: return "webp"
+        case .tiff: return "tiff"
+        case .bmp: return "bmp"
+        case .gif: return "gif"
         }
     }
 }

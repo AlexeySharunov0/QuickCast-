@@ -70,10 +70,9 @@ final class OverlayController {
     }
 
     func showContextual(files: [URL], at cursor: CGPoint) {
-        let types = Set(files.map { FileTypeDetector.type(of: $0) })
-        let type = types.count == 1 ? (types.first ?? .other) : .other
-        QCLog.log("contextual ring: type=\(type.rawValue) files=\(files.count)")
-        present(ring: RingCatalog.ring(for: type), files: files, at: cursor)
+        let formats = files.map { FileTypeDetector.specificFormat(of: $0) }
+        QCLog.log("contextual ring: formats=\(formats.map(\.rawValue)) files=\(files.count)")
+        present(ring: RingBuilder.ring(for: formats), files: files, at: cursor)
     }
 
     func showQuickTools(at cursor: CGPoint) {
@@ -128,7 +127,7 @@ final class OverlayController {
             let files = state.files
             QCLog.log("commit: \(item.action.rawValue) files=\(files.count)")
             dismiss()
-            Task { await dispatcher.perform(item.action, files: files) }
+            Task { await dispatcher.perform(item: item, files: files) }
         } else {
             dismiss()
         }
@@ -139,7 +138,7 @@ final class OverlayController {
         let files = state.files
         QCLog.log("commit: \(item.action.rawValue) files=\(files.count)")
         dismiss()
-        Task { await dispatcher.perform(item.action, files: files) }
+        Task { await dispatcher.perform(item: item, files: files) }
     }
 
     /// Reads the file URLs currently being dragged, from the system drag pasteboard.
