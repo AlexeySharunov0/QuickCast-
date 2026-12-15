@@ -29,10 +29,14 @@ final class OverlayController {
         if !presented {
             if input.option && input.mouseDown {
                 let urls = Self.readDragPasteboard()
-                guard !urls.isEmpty else { return }
+                if urls.isEmpty {
+                    QCLog.log("option + mouse down, but drag pasteboard is empty")
+                    return
+                }
                 showContextual(files: urls, at: input.cursor)
                 triggeredByDrag = true
             } else if input.option && input.command && !input.mouseDown {
+                QCLog.log("quick tools trigger")
                 showQuickTools(at: input.cursor)
                 triggeredByDrag = false
             }
@@ -68,6 +72,7 @@ final class OverlayController {
     func showContextual(files: [URL], at cursor: CGPoint) {
         let types = Set(files.map { FileTypeDetector.type(of: $0) })
         let type = types.count == 1 ? (types.first ?? .other) : .other
+        QCLog.log("contextual ring: type=\(type.rawValue) files=\(files.count)")
         present(ring: RingCatalog.ring(for: type), files: files, at: cursor)
     }
 
@@ -85,6 +90,7 @@ final class OverlayController {
         window.appearance = NSApp.appearance
         state.isPresented = true
         window.orderFrontRegardless()
+        QCLog.log("ring presented: \(ring.title) items=\(ring.items.count) at=\(cursor)")
     }
 
     private func dismiss() {
@@ -96,6 +102,7 @@ final class OverlayController {
     private func commitHoveredOrDismiss() {
         if let index = state.hoveredIndex, let item = state.ring?.items[index] {
             let files = state.files
+            QCLog.log("commit: \(item.action.rawValue) files=\(files.count)")
             dismiss()
             Task { await dispatcher.perform(item.action, files: files) }
         } else {
@@ -106,6 +113,7 @@ final class OverlayController {
     private func commit(index: Int) {
         guard let item = state.ring?.items[index] else { return }
         let files = state.files
+        QCLog.log("commit: \(item.action.rawValue) files=\(files.count)")
         dismiss()
         Task { await dispatcher.perform(item.action, files: files) }
     }

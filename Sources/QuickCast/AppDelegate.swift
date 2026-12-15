@@ -8,6 +8,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var overlay: OverlayController?
     private var dispatcher: ActionDispatcher?
     private var settingsController: SettingsWindowController?
+    private var welcomeController: WelcomeWindowController?
+    private var permissionTimer: Timer?
+    private var toastController: ToastController?
+    private var monitorStarted = false
+
+    private static let welcomedKey = "quickcast.welcomed"
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         _ = SettingsStore.shared
@@ -16,21 +22,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Hidden CLI entry points used for development and visual verification.
         if handleCommandLine() { return }
 
+        QCLog.log("launch: trusted=\(PermissionManager.isTrusted)")
+
         let dispatcher = ActionDispatcher()
         self.dispatcher = dispatcher
         let overlay = OverlayController(dispatcher: dispatcher)
         self.overlay = overlay
         self.menuBar = MenuBarController(
             overlay: overlay,
-            onOpenSettings: { [weak self] in self?.openSettings() }
+            onOpenSettings: { [weak self] in self?.openSettings() },
+            onOpenWelcome: { [weak self] in self?.openWelcome() },
+            onOpenAccessibility: { [weak self] in self?.checkAccessibility() }
         )
         let monitor = GlobalInputMonitor { [weak overlay] state in
             overlay?.handle(input: state)
         }
         self.inputMonitor = monitor
-        monitor.start()
-
+        startMonitorIfPermitted(announce: false)
+        startPermissionWatcher()
         PermissionManager.ensureAccessibilityIfNeeded()
+
+        if !UserDefaults.standard.bool(forKey: Self.welcomedKey) {
+            UserDefaults.standard.set(true, forKey: Self.welcomedKey)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                self?.openWelcome()
+            }
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -42,6 +59,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             settingsController = SettingsWindowController()
         }
         settingsController?.show()
+    }
+
+    func openWelcome() {
+        if welcomeController == nil {
+            welcomeController = WelcomeWindowController()
+        }
+        welcomeController?.show()
+    }
+
+    func checkAccessibility() {
+        if PermissionManager.isTrusted {
+            notify("Accessibility access is granted — QuickCast is active")
+        } else {
+            PermissionManager.requestAccessibilityPrompt()
+            PermissionManager.openAccessibilitySettings()
+            notify("Enable QuickCast in Accessibility, then come back")
+        }
+    }
+
+    private func startMonitorIfPermitted(announce: Bool) {
+        guard let monitor = inputMonitor, !monitor.isRunning, PermissionManager.isTrusted else { return }
+        guard monitor.start() else { return }
+        let firstTime = !monitorStarted
+        monitorStarted = true
+        QCLog.log("monitor started (firstTime=\(firstTime))")
+        if announce, firstTime {
+            notify("QuickCast is active — drag a file and hold ⌥ Option")
+        }
+    }
+
+    private func startPermissionWatcher() {
+        permissionTimer?.invalidate()
+        permissionTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.startMonitorIfPermitted(announce: true)
+            }
+        }
+    }
+
+    private func notify(_ text: String) {
+        if toastController == nil { toastController = ToastController() }
+        toastController?.show(text)
     }
 
     private func applyAppearance(_ theme: AppTheme) {
@@ -58,6 +117,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// skipped (e.g. for headless preview rendering).
     private func handleCommandLine() -> Bool {
         let args = CommandLine.arguments
+
+        if args.contains("--check-permission") {
+            print("AXIsProcessTrusted=\(PermissionManager.isTrusted)")
+            exit(0)
+        }
+
         guard let flagIndex = args.firstIndex(of: "--render-preview") else { return false }
 
         let output = args.indices.contains(flagIndex + 1) ? args[flagIndex + 1] : "/tmp/quickcast-preview.png"

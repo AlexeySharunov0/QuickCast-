@@ -1,33 +1,28 @@
 import AppKit
 import ApplicationServices
 
-/// Accessibility (and related) permission helpers. Detecting the Option key while a
-/// drag is in progress requires the Accessibility trust grant, which this type checks
-/// and onboards.
+/// Accessibility permission helpers. Detecting the Option key while a drag is in
+/// progress requires the Accessibility trust grant, which this type checks and onboards.
 enum PermissionManager {
     static var isTrusted: Bool { AXIsProcessTrusted() }
 
-    static func ensureAccessibilityIfNeeded() {
-        guard !AXIsProcessTrusted() else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-            promptForAccessibility()
-        }
+    /// Asks macOS to show the standard Accessibility prompt and register QuickCast in
+    /// the Accessibility list. Returns the current trust state. This is what makes the
+    /// app actually appear in System Settings → Privacy & Security → Accessibility.
+    @discardableResult
+    static func requestAccessibilityPrompt() -> Bool {
+        let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        let options = [key: true] as CFDictionary
+        let result = AXIsProcessTrustedWithOptions(options)
+        QCLog.log("requestAccessibilityPrompt -> trusted=\(result)")
+        return result
     }
 
-    static func promptForAccessibility() {
-        let alert = NSAlert()
-        alert.messageText = "QuickCast needs Accessibility access"
-        alert.informativeText = """
-        QuickCast detects the ⌥ Option key while you drag a file so the right tools can \
-        appear under your cursor. Nothing you drag is ever uploaded or shared.
-
-        Open System Settings, enable “QuickCast” under Privacy & Security → Accessibility, \
-        then relaunch QuickCast.
-        """
-        alert.addButton(withTitle: "Open System Settings")
-        alert.addButton(withTitle: "Not Now")
-        if alert.runModal() == .alertFirstButtonReturn {
-            openAccessibilitySettings()
+    static func ensureAccessibilityIfNeeded() {
+        guard !AXIsProcessTrusted() else { return }
+        QCLog.log("ensureAccessibilityIfNeeded: showing system prompt")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            _ = requestAccessibilityPrompt()
         }
     }
 

@@ -14,6 +14,7 @@ final class GlobalInputMonitor {
     }
 
     private(set) var state = State()
+    private(set) var isRunning = false
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
 
@@ -23,15 +24,23 @@ final class GlobalInputMonitor {
         self.onStateChange = onStateChange
     }
 
-    func start() {
-        guard AXIsProcessTrusted() else { return }
+    /// Installs the event tap if Accessibility is granted. Safe to call repeatedly.
+    @discardableResult
+    func start() -> Bool {
+        if isRunning { return true }
+        guard AXIsProcessTrusted() else {
+            QCLog.log("event tap: not trusted, not started")
+            return false
+        }
 
         let mask: CGEventMask =
             (1 << CGEventType.flagsChanged.rawValue) |
             (1 << CGEventType.leftMouseDown.rawValue) |
             (1 << CGEventType.leftMouseUp.rawValue) |
             (1 << CGEventType.mouseMoved.rawValue) |
-            (1 << CGEventType.leftMouseDragged.rawValue)
+            (1 << CGEventType.leftMouseDragged.rawValue) |
+            (1 << CGEventType.tapDisabledByTimeout.rawValue) |
+            (1 << CGEventType.tapDisabledByUserInput.rawValue)
 
         let callback: CGEventTapCallBack = { _, type, event, userInfo -> Unmanaged<CGEvent>? in
             guard let userInfo else { return Unmanaged.passUnretained(event) }
@@ -47,7 +56,10 @@ final class GlobalInputMonitor {
             eventsOfInterest: mask,
             callback: callback,
             userInfo: Unmanaged.passUnretained(self).toOpaque()
-        ) else { return }
+        ) else {
+            QCLog.log("event tap: tapCreate failed")
+            return false
+        }
 
         eventTap = tap
         let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
@@ -56,6 +68,9 @@ final class GlobalInputMonitor {
             CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .commonModes)
         }
         CGEvent.tapEnable(tap: tap, enable: true)
+        isRunning = true
+        QCLog.log("event tap: installed")
+        return true
     }
 
     func stop() {
@@ -65,9 +80,15 @@ final class GlobalInputMonitor {
         }
         eventTap = nil
         runLoopSource = nil
+        isRunning = false
     }
 
     private func handle(type: CGEventType, event: CGEvent) {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            if let eventTap { CGEvent.tapEnable(tap: eventTap, enable: true) }
+            return
+        }
+
         var next = state
         next.cursor = NSEvent.mouseLocation
 
@@ -76,6 +97,8 @@ final class GlobalInputMonitor {
             let flags = event.flags
             next.option = flags.contains(.maskAlternate)
             next.command = flags.contains(.maskCommand)
+            // Keep the button state in sync even if a mouse event was missed.
+            next.mouseDown = (NSEvent.pressedMouseButtons & 1) != 0
         case .leftMouseDown:
             next.mouseDown = true
         case .leftMouseUp:
