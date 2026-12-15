@@ -28,11 +28,15 @@ final class VisualRegressionTests: XCTestCase {
     }
 
     private func fixture(_ name: String) throws -> URL {
-        let url = fixturesDir.appendingPathComponent(name)
-        guard FileManager.default.fileExists(atPath: url.path) else {
+        let source = fixturesDir.appendingPathComponent(name)
+        guard FileManager.default.fileExists(atPath: source.path) else {
             throw XCTSkip("Missing fixture \(name)")
         }
-        return url
+        // Work on a copy in the temp directory so conversion outputs never land in the
+        // repository's fixture folder.
+        let copy = tempDir.appendingPathComponent(name)
+        try FileManager.default.copyItem(at: source, to: copy)
+        return copy
     }
 
     private var hasLibreOffice: Bool { DocumentConversionService.locateLibreOffice() != nil }
